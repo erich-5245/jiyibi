@@ -1,15 +1,19 @@
 // 改了任何檔案就把版本號加一，手機才會抓到新版
-const CACHE = 'jiyibi-v2';
-const FILES = ['./', 'index.html', 'style.css', 'logic.js', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+const VERSION = 'v3';
+// 試用版在 /preview/，快取名稱分開，兩邊不會互相刪除
+const PREVIEW = new URL(self.registration.scope).pathname.endsWith('/preview/');
+const PREFIX = PREVIEW ? 'preview-jiyibi-' : 'jiyibi-', CACHE = PREFIX + VERSION;
+const FILES = ['./', 'index.html', 'style.css', 'logic.js', 'store.js', 'ui.js', 'editor.js', 'pages.js', 'settings.js', 'main.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('jiyibi-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith(PREFIX) && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  const u = new URL(e.request.url);
+  if (e.request.method !== 'GET' || u.origin !== location.origin || !PREVIEW && u.pathname.includes('/preview/')) return;
   e.respondWith(caches.open(CACHE).then(async c =>
     (await c.match(e.request, { ignoreSearch: true })) || (e.request.mode === 'navigate' && await c.match('index.html')) || fetch(e.request)));
 });

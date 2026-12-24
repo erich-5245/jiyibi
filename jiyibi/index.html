@@ -1,12 +1,11 @@
 <!DOCTYPE html>
-<html lang="zh-Hant">
+<html lang="zh-Hant" data-scheme="light" data-accent="green">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>記一筆</title>
 <meta name="description" content="打一句話就記好帳，資料只存在你的手機。">
-<meta name="theme-color" content="#f3f5f4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#121715" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f2f2f7">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="記一筆">
@@ -14,34 +13,27 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
+<script>
+// 畫面出現前先套用上次的外觀，避免閃一下白色
+(function (e) {
+  var t = {}; try { t = JSON.parse(localStorage.getItem('jiyibi-theme')) || {}; } catch (x) {}
+  var dark = t.mode === 'dark' || t.mode !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches;
+  e.dataset.scheme = dark ? 'dark' : 'light'; if (t.accent) e.dataset.accent = t.accent;
+  document.querySelector('meta[name=theme-color]').content = dark ? '#000000' : '#f2f2f7';
+})(document.documentElement);
+</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<main>
-  <section id="page-chat" class="page">
-    <header class="top"><div><span id="head-label" class="muted">本月支出</span><strong id="head-total">$0</strong></div><span id="head-budget" class="muted"></span></header>
-    <div id="feed" class="scroll" aria-live="polite"></div>
-    <form id="entry" autocomplete="off">
-      <input id="entry-text" type="text" placeholder="午餐 120" aria-label="輸入一筆帳，例如：午餐 120" enterkeyhint="send" maxlength="100">
-      <button class="primary">送出</button>
-    </form>
-  </section>
-  <section id="page-stats" class="page" hidden>
-    <header class="top month"><button id="prev" aria-label="上個月">‹</button><strong id="month"></strong><button id="next" aria-label="下個月">›</button></header>
-    <div id="stats" class="scroll"></div>
-  </section>
-  <section id="page-settings" class="page" hidden>
-    <header class="top"><strong>設定</strong></header>
-    <div id="settings" class="scroll"></div>
-  </section>
-</main>
-<nav>
-  <button data-page="chat" aria-current="page">記帳</button>
-  <button data-page="stats">統計</button>
-  <button data-page="settings">設定</button>
-</nav>
+<main id="main"></main>
+<nav id="tabs" aria-label="分頁"></nav>
 <div id="toast" role="status"></div>
 <script src="logic.js"></script>
-<script src="app.js"></script>
+<script src="store.js"></script>
+<script src="ui.js"></script>
+<script src="editor.js"></script>
+<script src="pages.js"></script>
+<script src="settings.js"></script>
+<script src="main.js"></script>
 </body>
 </html>
