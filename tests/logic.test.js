@@ -49,7 +49,54 @@ test('各層加總一致，合併與移動不丟帳', () => {
 test('備份還原與壞檔', () => {
   const b = { app: 'jiyibi', version: 1, ...state, budget: 5000 };
   assert.deepEqual(L.readBackup(JSON.stringify(b)).txs, state.txs);
+  const old = cats.map(({ icon, color, ...c }) => c), up = L.readBackup(JSON.stringify({ ...b, cats: old }));
+  assert.deepEqual(up.cats, cats); assert.equal(up.budget, 5000); assert.equal(up.startDay, 1);
   assert.throws(() => L.readBackup('{}')); assert.throws(() => L.readBackup('x'));
   assert.throws(() => L.readBackup(JSON.stringify({ ...b, txs: [{ ...state.txs[0], amount: -1 }] })));
 });
 test('CSV', () => assert.match(L.toCSV([{ ...state.txs[0], item: '=A,1' }], cats), /交通,計程車,"'=A,1",400/));
+
+const N = (date, amount, o = {}) => ({ id: date + amount, date, amount, type: 'expense', cat: 'food', sub: 'lunch', item: '午餐', created: 1, raw: 'x', ...o });
+test('自訂每月起算日', () => {
+  assert.equal(L.periodOf('2026-12-04', 5), '2026-11'); assert.equal(L.periodOf('2026-12-05', 5), '2026-12'); assert.equal(L.periodOf('2026-01-03', 5), '2025-12');
+  const txs = [N('2026-12-04', 1), N('2026-12-05', 10), N('2027-01-04', 100), N('2027-01-05', 1000)];
+  assert.equal(L.summarize(txs, cats, '2026-12', 5).expense, 110);
+  assert.equal(L.daily(txs, '2026-12', 5, 'expense').reduce((n, d) => n + d.total, 0), 110);
+  assert.equal(L.periodDays('2028-02', 1).length, 29); assert.equal(L.periodDays('2026-12', 5).at(-1), '2027-01-04');
+  assert.deepEqual(L.trend(txs, '2026-12', 5, 'expense', 2).map(x => x.total), [1, 110]);
+});
+test('和上期比較：本期未完只比到同一天', () => {
+  const txs = [N('2026-11-10', 50), N('2026-11-28', 500), N('2026-12-10', 80)];
+  assert.deepEqual(L.compare(txs, '2026-12', 1, 'expense', '2026-12-25'), { partial: true, now: 80, prev: 50 });
+  assert.deepEqual(L.compare(txs, '2026-12', 1, 'expense', '2027-01-09'), { partial: false, now: 80, prev: 550 });
+  assert.equal(L.compare([N('2027-02-28', 7)], '2027-03', 1, 'expense', '2027-03-30').prev, 7);
+});
+test('固定支出：補記、月底、不重複', () => {
+  const r = { id: 'rent', item: '房租', amount: 8000, type: 'expense', cat: 'home', sub: 'rent', day: 31, next: '2026-11', on: true };
+  const a = L.dueRecurring([r], '2027-02-28');
+  assert.deepEqual(a.txs.map(t => t.date), ['2026-11-30', '2026-12-31', '2027-01-31', '2027-02-28']);
+  assert.equal(a.recurring[0].next, '2027-03'); assert.equal(L.dueRecurring(a.recurring, '2027-02-28').txs.length, 0);
+  assert.equal(L.dueRecurring([{ ...r, on: false }], '2027-02-28').txs.length, 0);
+  assert.equal(L.firstDue(25, '2026-12-25'), '2026-12'); assert.equal(L.firstDue(5, '2026-12-25'), '2027-01');
+});
+test('搜尋與每日分組', () => {
+  const txs = [N('2026-12-20', 120), N('2026-12-21', 1200, { item: '小卡', cat: 'fun', sub: 'kpop', note: '抽到本命' }), N('2026-12-21', 9, { type: 'income', cat: 'allowance', sub: null, item: '生活費' })];
+  const q = x => L.filterTxs(txs, cats, { q: x }).length;
+  assert.equal(q('韓團'), 1); assert.equal(q('本命'), 1); assert.equal(q('1,200'), 1); assert.equal(q('餐飲 午餐'), 1); assert.equal(q('沒有'), 0);
+  assert.equal(L.filterTxs(txs, cats, { type: 'income' }).length, 1);
+  const g = L.groupByDay(L.filterTxs(txs, cats, {})); assert.equal(g.length, 2); assert.equal(g[0].expense, 1200); assert.equal(g[0].income, 9);
+});
+test('刪除大分類，帳移到其他；合併時固定支出跟著走', () => {
+  const st = { ...state, recurring: [{ id: 'x', cat: 'transport', sub: 'taxi' }], catBudgets: { transport: 5, fun: 6 } };
+  const d = L.deleteCat(st, 'transport'); assert.equal(L.summarize(d.txs, d.cats, '2026-12').expense, 750);
+  assert.deepEqual(d.recurring[0], { id: 'x', cat: 'other', sub: null }); assert.deepEqual(d.catBudgets, { fun: 6 }); assert.deepEqual(d.rules, {});
+  assert.equal(L.mergeSub(st, { cat: 'transport', sub: 'taxi' }, { cat: 'transport', sub: 'train' }).recurring[0].sub, 'train');
+});
+test('新版備份完整來回；壞設定用預設值', () => {
+  const full = { txs: state.txs, cats, rules: {}, ...L.cleanPrefs({ budget: 9, startDay: 5, quick: ['午餐 120'], theme: { mode: 'dark', accent: 'blue' }, catBudgets: { food: 3000 },
+    recurring: [{ id: 'a', item: '房租', amount: 1, type: 'expense', cat: 'home', sub: 'rent', day: 5, next: '2027-01', on: true }] }, cats) };
+  const { txs, ...rest } = L.readBackup(L.makeBackup(full)), { txs: t0, ...rest0 } = full;
+  assert.deepEqual(rest, rest0); assert.deepEqual(txs, t0);
+  const p = L.cleanPrefs({ startDay: 40, theme: { mode: 'x' }, recurring: [{ id: 'a' }], catBudgets: { nope: 1 }, quick: [''] }, cats);
+  assert.deepEqual([p.startDay, p.theme.mode, p.recurring, p.catBudgets, p.quick], [1, 'auto', [], {}, []]);
+});
