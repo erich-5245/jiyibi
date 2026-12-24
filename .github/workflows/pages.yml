@@ -17,10 +17,18 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - run: node --test tests/logic.test.js
+        with:
+          path: main
+      # 試用版：feature/v2-ios 分支放到 /preview/
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/v2-ios
+          path: next
+      - run: node --test main/tests/logic.test.js && node --test next/tests/logic.test.js
+      - run: cp -r main/jiyibi site && cp -r next/jiyibi site/preview
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: jiyibi
+          path: site
       - id: deploy
         uses: actions/deploy-pages@v4
