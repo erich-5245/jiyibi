@@ -390,16 +390,27 @@ $('#entry').addEventListener('submit', async e => {
   try { await submitEntry(text); i.value = ''; render(true); } catch (x) { failed(x); }
   sending = false; i.focus();
 });
-// 鍵盤彈出時縮短畫面，讓輸入框留在鍵盤上方
-if (window.visualViewport) {
-  const fit = () => {
-    const v = visualViewport, typing = innerHeight - v.height > 120;
-    document.documentElement.style.setProperty('--vh', typing ? v.height + 'px' : '100dvh');
-    document.body.classList.toggle('typing', typing);
-    if (typing) { scrollTo(0, 0); if (page === 'chat') $('#feed').scrollTop = 1e9; }
-  };
-  visualViewport.addEventListener('resize', fit);
+// 打字時收起下方分頁，畫面縮到鍵盤上方。
+// iPhone 主畫面 App 的 innerHeight 會跟著鍵盤一起變小，所以改和「沒有鍵盤時的高度」比；
+// iPhone 收鍵盤一定會離開輸入框，因此那裡只看輸入框有沒有被點選就好
+const isIOS = 'standalone' in navigator && navigator.maxTouchPoints > 0;
+const fullHeight = {}; // 直向、橫向分開記，用寬度當索引
+function fitKeyboard() {
+  const v = window.visualViewport, height = v ? v.height : innerHeight;
+  const full = fullHeight[innerWidth] = Math.max(fullHeight[innerWidth] || 0, height, innerHeight);
+  const typing = document.activeElement === $('#entry-text') && (isIOS || full - height > 120);
+  const was = document.body.classList.contains('typing');
+  document.body.classList.toggle('typing', typing);
+  document.documentElement.style.setProperty('--vh', typing ? height + 'px' : '100dvh');
+  if (typing || was) scrollTo(0, 0); // iPhone 會自己把整頁往上推，推回來
+  if (typing) $('#feed').scrollTop = 1e9;
 }
+fitKeyboard();
+if (window.visualViewport) { visualViewport.addEventListener('resize', fitKeyboard); visualViewport.addEventListener('scroll', fitKeyboard); }
+$('#entry-text').addEventListener('focus', fitKeyboard);
+$('#entry-text').addEventListener('blur', () => setTimeout(fitKeyboard, 100));
+// 按「送出」時不離開輸入框，鍵盤才不會收起又彈出
+$('#entry button').addEventListener('mousedown', e => e.preventDefault());
 // 隔天再切回來時，更新「今天」和本月的數字
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S && !document.querySelector('dialog[open]')) render(); });
 
