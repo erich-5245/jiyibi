@@ -1,0 +1,263 @@
+// 純邏輯：輸入判斷、分類、加總。不碰畫面和資料庫，所以可以單獨測試。
+(function (root) {
+  'use strict';
+
+  const sub = (id, name, kw = []) => ({ id, name, kw });
+  const cat = (id, name, type, kw, subs = []) => ({ id, name, type, kw, subs });
+
+  function defaultCats() {
+    return [
+      cat('food', '餐飲', 'expense',
+        ['便當', '拉麵', '牛肉麵', '麵', '飯', '火鍋', '燒肉', '壽司', '披薩', '漢堡', '炸雞', '小吃', '水餃', '鍋貼', '餐廳', '聚餐', '麥當勞', '肯德基', '外送', 'uber eats', 'ubereats', 'foodpanda', '吃飯'], [
+          sub('breakfast', '早餐', ['早午餐', '早飯']),
+          sub('lunch', '午餐', ['中餐', '午飯', '中飯']),
+          sub('tea', '下午茶', []),
+          sub('dinner', '晚餐', ['晚飯']),
+          sub('supper', '宵夜', ['消夜']),
+          sub('drinks', '飲料零食', ['飲料', '零食', '咖啡', '奶茶', '手搖', '紅茶', '綠茶', '餅乾', '蛋糕', '甜點', '冰淇淋', '星巴克', '點心']),
+        ]),
+      cat('transport', '交通', 'expense', ['車票', '車費', '機票', '船票', '悠遊卡', '一卡通', '過路費', 'etag', '租車'], [
+        sub('taxi', '計程車', ['小黃', 'uber', 'taxi', '叫車']),
+        sub('train', '火車', ['台鐵', '臺鐵', '區間車', '自強號']),
+        sub('hsr', '高鐵', []),
+        sub('metro', '捷運', ['輕軌', '地鐵']),
+        sub('bus', '公車', ['客運', '巴士']),
+        sub('fuel', '加油', ['油錢', '汽油', '充電站']),
+        sub('parking', '停車', ['停車費']),
+      ]),
+      cat('fun', '娛樂', 'expense', ['ktv', '唱歌', '展覽', '門票', '桌遊', '密室', '旅遊'], [
+        sub('movie', '電影', ['看電影', '電影票', '影城']),
+        sub('concert', '演唱會', ['音樂節', 'livehouse', '見面會']),
+        sub('kpop', '韓團周邊', ['韓團', '小卡', '周邊', '手燈', '應援', '專輯', '演唱會周邊']),
+        sub('modelcar', '模型車', ['模型', '火車模型', '汽車模型', 'tomica', '多美', '風火輪']),
+        sub('game', '遊戲', ['steam', 'switch', '點數', '儲值', '課金']),
+        sub('subscription', '訂閱', ['netflix', 'spotify', 'youtube', 'disney+', '會員費']),
+      ]),
+      cat('shopping', '購物', 'expense', ['網購', '蝦皮', 'momo', '百貨', '禮物'], [
+        sub('clothes', '衣服鞋子', ['衣服', '褲子', '鞋', '外套', '裙子', '襪子', '帽子', 'uniqlo']),
+        sub('tech', '3C', ['手機', '電腦', '耳機', '充電器', '充電線', '鍵盤', '滑鼠']),
+        sub('daily', '生活用品', ['衛生紙', '洗衣精', '牙膏', '日用品', '全聯', '洗髮精', '沐浴乳']),
+        sub('beauty', '美妝保養', ['化妝', '保養品', '面膜', '口紅', '防曬', '剪頭髮', '理髮']),
+      ]),
+      cat('home', '居家', 'expense', ['管理費', '修繕'], [
+        sub('rent', '房租', ['租金']),
+        sub('utilities', '水電瓦斯', ['水費', '電費', '瓦斯', '水電']),
+        sub('telecom', '網路電話', ['網路費', '電話費', '手機費', '手機帳單', '電信']),
+        sub('furniture', '家具家電', ['家具', '家電', '床墊', '冷氣', '電風扇']),
+      ]),
+      cat('medical', '醫療', 'expense', [], [
+        sub('clinic', '看診', ['看醫生', '看病', '掛號', '診所', '牙醫', '醫院', '眼科']),
+        sub('medicine', '藥品保健', ['藥局', '藥品', '買藥', '感冒藥', '維他命', '保健', '口罩']),
+      ]),
+      cat('study', '學習', 'expense', ['學費', '補習', '報名費'], [
+        sub('books', '書籍', ['買書', '課本', '小說', '漫畫']),
+        sub('course', '課程', ['上課', '線上課']),
+        sub('stationery', '文具', ['原子筆', '筆記本', '影印', '列印']),
+      ]),
+      cat('other', '其他', 'expense', []),
+      cat('salary', '薪水', 'income', ['薪資', '工資', '打工']),
+      cat('allowance', '生活費', 'income', ['零用錢', '零用金']),
+      cat('bonus', '獎金', 'income', ['年終', '獎學金', '中獎']),
+      cat('income_other', '其他收入', 'income', ['退款', '利息', '紅包收入']),
+    ];
+  }
+
+  const MEALS = ['breakfast', 'lunch', 'tea', 'dinner', 'supper'];
+  const pad = n => String(n).padStart(2, '0');
+  const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  const norm = s => s.normalize('NFKC').trim().replace(/\s+/g, ' ');
+  const key = s => norm(s).toLowerCase();
+
+  function validDate(y, m, d) {
+    const x = new Date(y, m - 1, d);
+    return x.getFullYear() === y && x.getMonth() === m - 1 && x.getDate() === d ? x : null;
+  }
+
+  // 回傳 { item, amount|null, plus, date, dateGiven, badDate }
+  function parse(text, now = new Date()) {
+    let s = norm(text);
+    let date = null, badDate = false;
+
+    const md = s.match(/^(?:(\d{4})[/-])?(\d{1,2})[/](\d{1,2})(?!\d)|^(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)|^(\d{1,2})月(\d{1,2})[日號]?/);
+    if (md) {
+      const y = +(md[1] || md[4] || 0), m = +(md[2] || md[5] || md[7]), d = +(md[3] || md[6] || md[8]);
+      let x = validDate(y || now.getFullYear(), m, d);
+      // 沒寫年份又在未來，就當成去年（一月補記十二月的帳）
+      if (!y && (!x || ymd(x) > ymd(now))) x = validDate(now.getFullYear() - 1, m, d) || x;
+      if (x) date = ymd(x); else badDate = true;
+      s = s.slice(md[0].length).trim();
+    } else {
+      const rel = s.match(/(?:^|\s)(大前天|前天|昨天|昨晚|今天)/);
+      if (rel) {
+        date = ymd(addDays(now, -{ 大前天: 3, 前天: 2, 昨天: 1, 昨晚: 1, 今天: 0 }[rel[1]]));
+        s = norm(s.replace(rel[0], ' '));
+      }
+    }
+
+    s = s.replace(/7-11/g, '\uE000');
+    s = s.replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
+    s = s.replace(/(\d+(?:\.\d+)?)萬(\d{1,4})?/g, (_, a, b) =>
+      String(Math.round(a * 10000) + (b ? (b.length === 1 ? b * 1000 : +b) : 0)));
+    s = s.replace(/(\d+(?:\.\d+)?)k(?![a-z])/gi, (_, a) => String(Math.round(a * 1000)));
+
+    const N = '([+-]?)\\s*(?:NT)?\\$?\\s*([+-]?)(\\d+(?:\\.\\d+)?)\\s*(?:元|塊錢|塊)?';
+    const m = s.match(new RegExp(N + '$', 'i')) || s.match(new RegExp('^' + N + '(?=\\s|[^\\d\\w])', 'i')) ||
+      s.match(new RegExp('(?<=\\s)' + N + '(?=\\s)', 'i'));
+    let amount = null, plus = false;
+    if (m) {
+      amount = Math.round(+m[3]);
+      plus = m[1] === '+' || m[2] === '+';
+      s = s.slice(0, m.index) + ' ' + s.slice(m.index + m[0].length);
+      if (!(amount > 0 && amount <= 99999999)) amount = null;
+    }
+    const item = norm(s.replace(/\uE000/g, '7-11'));
+    return { item, amount, plus, date: date || ymd(now), dateGiven: !!date, badDate };
+  }
+
+  function mealByTime(now) {
+    const t = now.getHours() * 60 + now.getMinutes();
+    if (t < 300) return 'supper';
+    if (t < 630) return 'breakfast';
+    if (t < 840) return 'lunch';
+    if (t < 1020) return 'tea';
+    if (t < 1260) return 'dinner';
+    return 'supper';
+  }
+
+  // rules: { "小卡": {type, cat, sub} }，使用者改過分類後記住的詞
+  function classify(item, { plus = false, date, now = new Date(), cats, rules = {} }) {
+    const t = key(item);
+    const hits = [];
+    const add = (word, c, s, rank) => {
+      const w = key(word);
+      if (w && t.includes(w)) hits.push({ w, len: w.length, rank, c, s, exact: w === t });
+    };
+    const paying = /^(給|付|繳)/.test(t);
+    const allowed = c => plus ? c.type === 'income' : !(paying && c.type === 'income');
+
+    for (const [word, r] of Object.entries(rules)) {
+      const c = cats.find(x => x.id === r.cat);
+      if (c && allowed(c)) add(word, c, c.subs.find(x => x.id === r.sub) || null, 3);
+    }
+    const learned = hits.find(h => h.exact);
+    if (learned) return { type: learned.c.type, cat: learned.c.id, sub: learned.s ? learned.s.id : null };
+
+    for (const c of cats) {
+      if (!allowed(c)) continue;
+      for (const s of c.subs) for (const w of [s.name, ...s.kw]) add(w, c, s, 2);
+      for (const w of [c.name, ...c.kw]) add(w, c, null, c.type === 'income' ? 2 : 1);
+    }
+    // 小分類（和記住的詞）優先於大分類，再比誰的詞比較長
+    // 但被更長的詞包住的不算，例如「uber eats」裡的「uber」
+    for (let i = hits.length - 1; i >= 0; i--) {
+      if (hits[i].rank < 3 && hits.some(o => o.len > hits[i].len && o.w.includes(hits[i].w))) hits.splice(i, 1);
+    }
+    hits.sort((a, b) => (b.rank > 1) - (a.rank > 1) || b.len - a.len || b.rank - a.rank);
+    let h = hits[0];
+    if (!h) return plus ? { type: 'income', cat: 'income_other', sub: null } : { type: 'expense', cat: 'other', sub: null };
+    if (h.c.id === 'food' && h.rank < 3) {
+      const meal = hits.find(x => x.c.id === 'food' && x.s && MEALS.includes(x.s.id));
+      if (meal) h = meal; // 「早餐 咖啡」算早餐
+    }
+    let subId = h.s ? h.s.id : null;
+    if (!h.s && h.rank === 1 && h.c.id === 'food' && date === ymd(now)) {
+      const m = mealByTime(now);
+      if (h.c.subs.some(x => x.id === m)) subId = m;
+    }
+    return { type: h.c.type, cat: h.c.id, sub: subId };
+  }
+
+  function summarize(txs, cats, month) {
+    const list = txs.filter(t => t.date.startsWith(month));
+    const total = a => a.reduce((n, t) => n + t.amount, 0);
+    const byDate = (a, b) => b.date.localeCompare(a.date) || b.created - a.created;
+    const groups = type => cats.filter(c => c.type === type).map(c => {
+      const mine = list.filter(t => t.cat === c.id).sort(byDate);
+      const subs = [...c.subs, { id: null, name: '未細分' }].map(s => {
+        const items = mine.filter(t => t.sub === s.id);
+        return { id: s.id, name: s.name, items, total: total(items) };
+      }).filter(s => s.items.length).sort((a, b) => b.total - a.total);
+      return { id: c.id, name: c.name, flat: !c.subs.length, items: mine, total: total(mine), subs };
+    }).filter(c => c.items.length).sort((a, b) => b.total - a.total);
+    const expense = total(list.filter(t => t.type === 'expense'));
+    const income = total(list.filter(t => t.type === 'income'));
+    return { expense, income, balance: income - expense, expenseCats: groups('expense'), incomeCats: groups('income') };
+  }
+
+  function toCSV(txs, cats) {
+    const q = v => {
+      let s = String(v);
+      if (/^[=+\-@\t]/.test(s)) s = "'" + s; // 避免 Excel 當成公式執行
+      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const rows = [...txs].sort((a, b) => a.date.localeCompare(b.date) || a.created - b.created).map(t => {
+      const c = cats.find(x => x.id === t.cat), s = c && c.subs.find(x => x.id === t.sub);
+      return [t.date, t.type === 'income' ? '收入' : '支出', c ? c.name : '', s ? s.name : (c && c.subs.length ? '未細分' : ''), t.item, t.amount].map(q).join(',');
+    });
+    return '\uFEFF' + ['日期,收支,大分類,小分類,項目,金額', ...rows].join('\r\n') + '\r\n';
+  }
+
+  // 把小分類 from 併入 to（to.sub 為 null 代表未細分）。回傳新的 cats、txs、rules，不改原本的。
+  function mergeSub(state, from, to) {
+    const cats = structuredClone(state.cats);
+    const src = cats.find(c => c.id === from.cat), dst = cats.find(c => c.id === to.cat);
+    const gone = src.subs.find(s => s.id === from.sub);
+    src.subs = src.subs.filter(s => s !== gone);
+    const target = to.sub ? dst.subs.find(s => s.id === to.sub) : dst;
+    target.kw.push(gone.name, ...gone.kw);
+    return { cats, ...remap(state, from, to) };
+  }
+
+  function moveSub(state, from, catId) {
+    const cats = structuredClone(state.cats);
+    const src = cats.find(c => c.id === from.cat), dst = cats.find(c => c.id === catId);
+    const s = src.subs.find(x => x.id === from.sub);
+    src.subs = src.subs.filter(x => x !== s);
+    dst.subs.push(s);
+    return { cats, ...remap(state, from, { cat: catId, sub: from.sub }) };
+  }
+
+  function remap(state, from, to) {
+    const fix = r => r.cat === from.cat && r.sub === from.sub ? { ...r, cat: to.cat, sub: to.sub } : r;
+    return {
+      txs: state.txs.map(fix),
+      rules: Object.fromEntries(Object.entries(state.rules).map(([k, r]) => [k, fix(r)])),
+    };
+  }
+
+  // 檢查備份檔；格式不對就丟出錯誤，不會動到現有資料
+  function readBackup(text) {
+    const bad = m => { throw new Error(m); };
+    let b;
+    try { b = JSON.parse(text); } catch { bad('這不是「記一筆」的備份檔'); }
+    if (!b || b.app !== 'jiyibi' || b.version !== 1 || !Array.isArray(b.txs) || !Array.isArray(b.cats)) bad('這不是「記一筆」的備份檔');
+    const str = v => typeof v === 'string' && v.length > 0;
+    const words = a => Array.isArray(a) && a.every(x => typeof x === 'string');
+    const cats = b.cats.map(c => {
+      if (!c || !str(c.id) || !str(c.name) || !['expense', 'income'].includes(c.type) || !words(c.kw) || !Array.isArray(c.subs)) bad('備份檔的分類資料有損壞');
+      return { id: c.id, name: c.name, type: c.type, kw: c.kw, subs: c.subs.map(s => {
+        if (!s || !str(s.id) || !str(s.name) || !words(s.kw)) bad('備份檔的分類資料有損壞');
+        return { id: s.id, name: s.name, kw: s.kw };
+      }) };
+    });
+    if (!cats.some(c => c.id === 'other') || !cats.some(c => c.id === 'income_other')) bad('備份檔的分類資料有損壞');
+    const ref = r => {
+      const c = cats.find(x => x.id === r.cat);
+      return c && (r.sub === null || c.subs.some(s => s.id === r.sub)) ? c : null;
+    };
+    const ids = new Set();
+    const txs = b.txs.map((t, i) => {
+      const d = t && typeof t.date === 'string' && t.date.match(/^(\d{4})-(\d\d)-(\d\d)$/);
+      if (!d || !validDate(+d[1], +d[2], +d[3]) || !str(t.id) || ids.has(t.id) || !str(t.item) || !Number.isInteger(t.amount) || t.amount <= 0 ||
+        !Number.isFinite(t.created) || !ref(t) || ref(t).type !== t.type) bad(`備份檔第 ${i + 1} 筆資料有損壞`);
+      ids.add(t.id);
+      return { id: t.id, date: t.date, item: t.item, amount: t.amount, type: t.type, cat: t.cat, sub: t.sub, created: t.created, raw: str(t.raw) ? t.raw : `${t.item} ${t.amount}` };
+    });
+    const rules = Object.fromEntries(Object.entries(b.rules || {}).filter(([, r]) => r && ref(r)).map(([k, r]) => [k, { cat: r.cat, sub: r.sub }]));
+    return { txs, cats, rules, budget: Number.isInteger(b.budget) && b.budget > 0 ? b.budget : 0 };
+  }
+
+  const api = { defaultCats, parse, classify, summarize, toCSV, mergeSub, moveSub, readBackup, ymd, key, norm };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Logic = api;
+})(typeof self !== 'undefined' ? self : this);
