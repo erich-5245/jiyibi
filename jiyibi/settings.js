@@ -154,7 +154,14 @@ function catsPage() {
   const list = type => sortable(S.cats.filter(c => c.type === type).map(c => ({ id: c.id, el: row({ lead: catIcon(c), label: c.name, value: c.subs.length ? c.subs.length + ' 個' : '', run: () => push(catPage(c.id)), arrow: false }) })),
     o => { const mine = o.map(id => S.cats.find(c => c.id === id)); let i = 0; saveKv({ cats: S.cats.map(c => c.type === type ? mine[i++] : c) }); });
   return { title: '分類', actions: h('button', { className: 'round', 'aria-label': '新增大分類', onclick: () => actionSheet('新增大分類', [{ label: '支出分類', run: () => newCat('expense') }, { label: '收入分類', run: () => newCat('income') }]) }, icon('plus', 22)),
-    body: [note('點進去可以改名稱、圖示、顏色和小分類。按住右邊的橫線拖曳可以換順序。'), section('支出', list('expense')), section('收入', list('income'))] };
+    body: [note('點進去可以改名稱、圖示、顏色和小分類。按住右邊的橫線拖曳可以換順序。'), section('支出', list('expense')), section('收入', list('income')),
+      group(row({ label: '記住的詞', value: `${Object.keys(S.rules).length} 個`, run: () => push(rulesPage) })), note('你改過分類的項目，下次會照你改的歸類。')] };
+}
+function rulesPage() {
+  const list = Object.entries(S.rules).filter(([, r]) => S.cats.some(c => c.id === r.cat));
+  return { title: '記住的詞', body: list.length ? [note('左滑可以讓 App 忘記這個詞。'), group(list.map(([k, r]) => swipe(row({ lead: catIcon(catById(r.cat)), label: k, value: pathOf(r), cls: 'tx' }), () => {
+    const { [k]: _, ...rules } = S.rules; saveKv({ rules }, `已忘記「${k}」`);
+  })))] : h('div', { className: 'empty' }, h('p', {}, '還沒有。記帳後點那筆帳改分類，App 就會記住。')) };
 }
 function newCat(type) {
   const used = S.cats.filter(c => c.type === type).map(c => c.color), v = { icon: '🏷️', color: L.COLORS.find(c => !used.includes(c)) || 'gray' };

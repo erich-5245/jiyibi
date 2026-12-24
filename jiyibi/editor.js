@@ -62,7 +62,10 @@ function editTx(t) {
   const s = sheet(t ? '修改' : '新增一筆', [
     h('div', { className: 'amount-row' }, h('span', { 'aria-hidden': 'true' }, '$'), amount), seg,
     group(field('項目', item), field('日期', date), field('備註', memo)), pick.el,
-    t && group(row({ label: '刪除這筆', cls: 'center danger', arrow: false, run: () => { s.close(); removeTx(t); } })),
+    t && group(row({ label: '今天再記一筆一樣的', cls: 'center link', arrow: false, run: async () => {
+      const { rec: _, ...same } = t, x = { ...same, id: newId(), date: today(), created: Date.now(), raw: `${t.item} ${t.amount}` };
+      s.close(); try { await commit({ put: [x] }); feed.push({ id: x.id, me: x.raw, fresh: true }); refresh(true); toast(`已記「${x.item}」${money(x.amount)}`, { label: '復原', run: () => removeTx(x) }); } catch (e) { failed(e); }
+    } }), row({ label: '刪除這筆', cls: 'center danger', arrow: false, run: () => { s.close(); removeTx(t); } })),
   ], { done: { label: '儲存', run: async () => {
     const n = toNumber(amount.value), name = L.norm(item.value) || (t ? '' : subName(catById(v.cat), v.sub).replace('未細分', '') || catById(v.cat).name);
     if (!n) throw oops('金額要是大於 0 的整數');

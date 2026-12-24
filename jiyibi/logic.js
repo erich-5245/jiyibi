@@ -128,6 +128,23 @@
     return { item, amount, plus, date: date || ymd(now), dateGiven: !!date, badDate };
   }
 
+  // 一句話記多筆：「午餐 120 飲料 50」或用頓號、逗號隔開。開頭的日期套用到每一筆。
+  // 只要有一段看不懂，就整句當成一筆
+  function parseMany(text, now = new Date()) {
+    const one = [parse(text, now)];
+    if (one[0].badDate) return one;
+    const day = one[0].dateGiven ? one[0].date : null;
+    const parts = text.normalize('NFKC').replace(/7-11/g, '\uE000').split(/[、;\n]|,(?!\d{3}(?!\d))/).map(s => s.trim()).filter(Boolean).flatMap(s => {
+      const pair = /\s*([^\d\s+$-][^\d+$]*?)\s*([+-]?\s*(?:NT)?\$?\s*\d[\d,]*(?:\.\d+)?萬?)\s*(?:元|塊錢|塊)?(?=\s|$|[^\d\w])/giy;
+      const lead = s.match(/^(?:(?:\d{4}[/-])?\d{1,2}[/-]\d{1,2}(?!\d)|\d{1,2}月\d{1,2}[日號]?)\s*/), body = lead ? s.slice(lead[0].length) : s, out = [];
+      let m, end = 0;
+      while ((m = pair.exec(body))) { out.push(`${m[1]} ${m[2]}`); end = pair.lastIndex; }
+      return out.length > 1 && !body.slice(end).trim() ? out : [s];
+    }).map(s => parse(s.replace(/\uE000/g, '7-11'), now));
+    if (parts.length < 2 || parts.some(p => !p.item || p.amount == null || p.amount < 10 || p.badDate)) return one;
+    return parts.map(p => day && !p.dateGiven ? { ...p, date: day, dateGiven: true } : p);
+  }
+
   function mealByTime(now) {
     const t = now.getHours() * 60 + now.getMinutes();
     if (t < 300) return 'supper';
@@ -376,7 +393,7 @@
     return { txs, cats, rules, ...cleanPrefs(b, cats) };
   }
 
-  const api = { COLORS, ACCENTS, defaultCats, withLook, parse, classify, summarize, toCSV, mergeSub, moveSub, deleteCat, readBackup, makeBackup, cleanPrefs,
+  const api = { COLORS, ACCENTS, defaultCats, withLook, parse, parseMany, classify, summarize, toCSV, mergeSub, moveSub, deleteCat, readBackup, makeBackup, cleanPrefs,
     shiftPeriod, periodOf, periodRange, periodDays, daily, trend, compare, filterTxs, groupByDay, dueDate, firstDue, dueRecurring, ymd, key, norm };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Logic = api;
 })(typeof self !== 'undefined' ? self : this);

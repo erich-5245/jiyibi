@@ -25,7 +25,7 @@ const fullHeight = {};
 function fitKeyboard() {
   const v = window.visualViewport, height = v ? v.height : innerHeight, a = document.activeElement, entry = stacks.chat[0].input;
   const full = fullHeight[innerWidth] = Math.max(fullHeight[innerWidth] || 0, height, innerHeight);
-  const open = isIOS || full - height > 120, typing = a === entry && open, was = document.body.classList.contains('typing');
+  const open = isIOS || full - height > 120, typing = a === entry && open, was = document.body.classList.contains('typing') || document.body.classList.contains('kb');
   document.body.classList.toggle('typing', typing);
   document.body.classList.toggle('kb', open && !!a && a.matches('input:not([type=checkbox]):not([type=file]), textarea'));
   document.documentElement.style.setProperty('--vh', typing ? height + 'px' : '100dvh');

@@ -20,6 +20,8 @@ function mergePending(p, text) {
 async function submitEntry(text) {
   const now = new Date(), first = L.parse(text, now);
   if (first.badDate) { feed.push({ me: text }); say('這個日期不存在，請再輸入一次，例如「12/20 午餐 120」。'); return; }
+  const many = L.parseMany(text, now);
+  if (many.length > 1) return record(many.map(p => ({ p, raw: `${p.item} ${p.plus ? '+' : ''}${p.amount}` })), text, now);
   const { p, raw } = mergePending(first, text);
   if (p.amount == null || !p.item) {
     feed.push({ me: text });
@@ -28,16 +30,18 @@ async function submitEntry(text) {
     pending = { ...p, raw: text };
     return;
   }
-  const c = L.classify(p.item, { plus: p.plus, date: p.date, now, cats: S.cats, rules: S.rules });
-  const t = { id: newId(), date: p.date, item: p.item, amount: p.amount, ...c, created: Date.now(), raw };
-  const cur = inRange(nowPeriod()), spent = f => sumOf(x => x.type === 'expense' && cur(x) && f(x));
-  const all = () => true, same = x => x.cat === t.cat, before = [spent(all), spent(same)];
-  await commit({ put: [t], kv: S.since ? {} : { since: Date.now() } });
-  if (S.txs.length === 1 && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  return record([{ p, raw }], text, now);
+}
+async function record(list, text, now) {
+  const at = Date.now(), first = !S.txs.length;
+  const txs = list.map(({ p, raw }, i) => ({ id: newId(), date: p.date, item: p.item, amount: p.amount, ...L.classify(p.item, { plus: p.plus, date: p.date, now, cats: S.cats, rules: S.rules }), created: at + i, raw }));
+  const cur = inRange(nowPeriod()), spent = id => sumOf(x => x.type === 'expense' && cur(x) && (!id || x.cat === id));
+  const ids = ['', ...new Set(txs.filter(t => t.type === 'expense').map(t => t.cat))], before = ids.map(spent);
+  await commit({ put: txs, kv: S.since ? {} : { since: at } });
+  if (first && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   pending = null;
-  feed.push({ me: text, id: t.id, fresh: true });
-  budgetAlert('本月', S.budget, before[0], spent(all));
-  if (t.type === 'expense') budgetAlert(`「${catById(t.cat).name}」`, S.catBudgets[t.cat], before[1], spent(same));
+  txs.forEach((t, i) => feed.push({ me: i ? '' : text, id: t.id, fresh: true }));
+  ids.forEach((id, i) => budgetAlert(id ? `「${catById(id).name}」` : '本月', id ? S.catBudgets[id] : S.budget, before[i], spent(id)));
 }
 function budgetAlert(who, B, before, after) {
   if (!B) return;
@@ -73,10 +77,17 @@ function chatPage() {
   };
   const form = h('form', { className: 'entry', onsubmit: async e => { e.preventDefault(); const had = input.value; if (await go(had.trim())) { if (input.value === had) input.value = ''; drawHint(); } } },
     h('button', { type: 'button', className: 'round', 'aria-label': '用表單新增', onclick: () => editTx() }, icon('plus', 22)), h('div', { className: 'entry-box' }, input, send));
-  // 還沒送出就先顯示會怎麼分類
+  // 還沒送出就先顯示會怎麼分類。提示列會佔高度，原本在最底下就跟著捲到底
   function drawHint() {
+    const end = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    fillHint();
+    if (end) box.scrollTop = box.scrollHeight;
+  }
+  function fillHint() {
     const text = input.value.trim(); send.classList.toggle('ready', !!text);
     if (!text) { hint.classList.remove('on'); return; }
+    const many = L.parseMany(text);
+    if (many.length > 1) { hint.classList.add('on'); hint.replaceChildren(h('span', {}, `${many.length} 筆：` + many.map(p => `${p.item} ${money(p.amount)}`).join('、'))); return; }
     const { p } = mergePending(L.parse(text), text), ok = p.item && !p.badDate;
     hint.classList.toggle('on', !!ok);
     if (!ok) return;
@@ -92,8 +103,9 @@ function chatPage() {
         h('strong', { className: B && spent > B ? 'danger' : '' }, money(B ? Math.abs(B - spent) : sumOf(t => t.type === 'expense' && t.date === today()))))), B ? bar(spent / B, null, spent > B) : '');
     const top = box.scrollTop, kids = [], basis = S.lastBackup || S.since;
     if (S.txs.length && basis && Date.now() - basis > 30 * 864e5) kids.push(h('div', { className: 'banner' }, h('span', {}, '超過 30 天沒備份了'), h('button', { className: 'txt bold', onclick: backup }, '立即備份')));
-    if (!feed.length) kids.push(h('div', { className: 'bot hello' }, h('strong', {}, '打一句話就能記帳'), h('p', {}, '寫上項目和金額就好，分類會自動判斷。點一下試試：'),
-      h('div', { className: 'chips wrap' }, ['午餐 120', '昨天 計程車 250', '生活費 +10000'].map(x => h('button', { className: 'chip', onclick: () => { input.value = x; drawHint(); input.focus(); } }, x)))));
+    if (navigator.standalone === false && !S.txs.length) kids.push(h('div', { className: 'banner' }, h('span', {}, '先按 Safari 的「分享 → 加入主畫面」，再從主畫面打開來記，帳才不會被 Safari 清掉。')));
+    if (!feed.length) kids.push(h('div', { className: 'bot hello' }, h('strong', {}, '打一句話就能記帳'), h('p', {}, '寫上項目和金額就好，分類會自動判斷，也可以一次寫好幾筆。點一下試試：'),
+      h('div', { className: 'chips wrap' }, ['午餐 120', '昨天 計程車 250', '早餐 60 飲料 50', '生活費 +10000'].map(x => h('button', { className: 'chip', onclick: () => { input.value = x; drawHint(); input.focus(); } }, x)))));
     let day = '';
     for (const m of feed) {
       if (m.hidden && !S.txs.some(x => x.id === m.id)) continue;

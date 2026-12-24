@@ -102,7 +102,7 @@ function alertBox(title, text, buttons, input) {
     h('div', { className: 'alert-btns' }, h('button', { type: 'button', onclick: () => close() }, '取消'),
       buttons.map(b => h('button', { type: b === main ? 'submit' : 'button', className: 'bold ' + (b.danger ? 'danger' : ''), onclick: b === main ? null : () => act(b) }, b.label)))));
   const close = openDialog(d, false);
-  if (input) { input.focus(); if (input.select) input.select(); }
+  if (input) { d.classList.add('ask'); input.focus(); if (input.select) input.select(); }
   return close;
 }
 function askText(title, value, label, run, props = {}) {
