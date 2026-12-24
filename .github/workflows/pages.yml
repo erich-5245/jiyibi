@@ -26,6 +26,11 @@ jobs:
           path: next
       - run: node --test main/tests/logic.test.js && node --test next/tests/logic.test.js
       - run: cp -r main/jiyibi site && cp -r next/jiyibi site/preview
+      # 主畫面圖示名稱標明試用，才不會和正式版搞混
+      - run: |
+          sed -i 's/"name": "記一筆"/"name": "記一筆試用"/; s/"short_name": "記一筆"/"short_name": "記一筆試用"/' site/preview/manifest.webmanifest
+          sed -i 's/title" content="記一筆"/title" content="記一筆試用"/; s/<title>記一筆/<title>記一筆試用/' site/preview/index.html
+          grep -q 記一筆試用 site/preview/manifest.webmanifest && grep -q 記一筆試用 site/preview/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
