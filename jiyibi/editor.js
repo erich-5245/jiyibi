@@ -41,7 +41,7 @@ function amountInput(value) {
 // t 是要修改的帳；沒有給就是新增
 function editTx(t) {
   const v = t ? { type: t.type, cat: t.cat, sub: t.sub } : { type: 'expense', cat: 'other', sub: null };
-  let touched = false;
+  let touched = false, copied = false;
   const amount = amountInput(t && t.amount);
   const item = h('input', { value: t ? t.item : '', maxLength: 80, placeholder: '例如 午餐', autocomplete: 'off' });
   const date = h('input', { type: 'date', value: t ? t.date : today() });
@@ -63,7 +63,8 @@ function editTx(t) {
     h('div', { className: 'amount-row' }, h('span', { 'aria-hidden': 'true' }, '$'), amount), seg,
     group(field('項目', item), field('日期', date), field('備註', memo)), pick.el,
     t && group(row({ label: '今天再記一筆一樣的', cls: 'center link', arrow: false, run: async () => {
-      const { rec: _, ...same } = t, x = { ...same, id: newId(), date: today(), created: Date.now(), raw: `${t.item} ${t.amount}` };
+      if (copied) return; copied = true;
+      const { rec: _, ...same } = t, x = { ...same, ...L.fixRef(same, S.cats), id: newId(), date: today(), created: Date.now(), raw: `${t.item} ${t.amount}` };
       s.close(); try { await commit({ put: [x] }); feed.push({ id: x.id, me: x.raw, fresh: true }); refresh(true); toast(`已記「${x.item}」${money(x.amount)}`, { label: '復原', run: () => removeTx(x) }); } catch (e) { failed(e); }
     } }), row({ label: '刪除這筆', cls: 'center danger', arrow: false, run: () => { s.close(); removeTx(t); } })),
   ], { done: { label: '儲存', run: async () => {
@@ -92,7 +93,8 @@ function removeTx(t) {
     toast(`已刪除「${t.item}」`, { label: '復原', run: () => undoDelete(m) });
   }, failed);
 }
-const undoDelete = m => commit({ put: [m.undo] }).then(() => { m.undo = null; refresh(); }, failed);
+// 刪除之後分類可能被改過，復原時要對上現在的分類
+const undoDelete = m => !m.undo ? null : commit({ put: [{ ...m.undo, ...L.fixRef(m.undo, S.cats) }] }).then(() => { m.undo = null; refresh(); }, failed);
 
 // 一筆帳的列。點一下修改，左滑刪除
 function txRow(t, { showDate } = {}) {

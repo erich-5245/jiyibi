@@ -8,6 +8,7 @@ function loadFeed() {
   feed = [...S.txs].sort((a, b) => a.created - b.created).slice(-40).map(t => ({ id: t.id, me: t.raw }));
 }
 const say = text => feed.push({ bot: text });
+const isDirect = q => { const p = L.parse(q); return !!p.item && p.amount != null || L.parseMany(q).length > 1; }; // 快捷按鈕點一下就能記
 
 // 把「多少錢？」「花在什麼？」的回答和上一句合起來
 function mergePending(p, text) {
@@ -42,6 +43,7 @@ async function record(list, text, now) {
   pending = null;
   txs.forEach((t, i) => feed.push({ me: i ? '' : text, id: t.id, fresh: true }));
   ids.forEach((id, i) => budgetAlert(id ? `「${catById(id).name}」` : '本月', id ? S.catBudgets[id] : S.budget, before[i], spent(id)));
+  return txs;
 }
 function budgetAlert(who, B, before, after) {
   if (!B) return;
@@ -73,9 +75,9 @@ function chatPage() {
   const go = async text => {
     if (!text || busy) return false;
     busy = true;
-    try { await submitEntry(text); refresh(true); return true; } catch (x) { failed(x); return false; } finally { busy = false; }
+    try { const made = await submitEntry(text); refresh(true); return made || []; } catch (x) { failed(x); return false; } finally { busy = false; }
   };
-  const form = h('form', { className: 'entry', onsubmit: async e => { e.preventDefault(); const had = input.value; if (await go(had.trim())) { if (input.value === had) input.value = ''; drawHint(); } } },
+  const form = h('form', { className: 'entry', onsubmit: async e => { e.preventDefault(); if (document.body.classList.contains('typing')) input.focus(); const had = input.value; if (await go(had.trim())) { if (input.value === had) input.value = ''; drawHint(); } } },
     h('button', { type: 'button', className: 'round', 'aria-label': '用表單新增', onclick: () => editTx() }, icon('plus', 22)), h('div', { className: 'entry-box' }, input, send));
   // 還沒送出就先顯示會怎麼分類。提示列會佔高度，原本在最底下就跟著捲到底
   function drawHint() {
@@ -119,7 +121,7 @@ function chatPage() {
     // 快捷：有金額就直接記，沒有就填進輸入框
     quick.hidden = !S.quick.length;
     quick.replaceChildren(...S.quick.map(q => h('button', { className: 'chip', onmousedown: e => e.preventDefault(), onclick: async () => {
-      if (L.parse(q).amount != null) { pending = null; if (await go(q)) { const last = feed.filter(x => x.id).pop(); const t = last && S.txs.find(x => x.id === last.id); if (t) toast(`已記 ${q}`, { label: '復原', run: () => removeTx(t) }); } }
+      if (isDirect(q)) { pending = null; const made = await go(q); if (made && made.length) toast(`已記 ${q}`, { label: '復原', run: () => commit({ del: made.map(t => t.id) }).then(() => { feed = feed.filter(m => !made.some(t => t.id === m.id)); refresh(); }, failed) }); }
       else { input.value = q.trim() + ' '; drawHint(); input.focus(); }
     } }, q)));
   };
@@ -185,6 +187,12 @@ function bars(data, { on, pick, tick, label }) {
       tick(d, i) ? svg('text', { x: Math.min(W - 8, Math.max(8, i * w + w / 2)), y: H + 14, 'text-anchor': 'middle' }, tick(d, i)) : null);
   }));
 }
+// 分類、起算日或整本帳換掉時，統計頁回到最上層，免得停在已經不存在的分類
+function resetStats() {
+  view.period = nowPeriod(); view.day = '';
+  for (const p of (stacks.stats || []).splice(1)) p.el.remove();
+  if (stacks.stats) { stacks.stats[0].el.inert = false; stacks.stats[0].el.classList.remove('under'); stacks.stats[0].el.style.transform = ''; }
+}
 function statsPage() {
   const page = makePage(() => {
     if (!view.period) view.period = nowPeriod();
@@ -224,6 +232,7 @@ function statsPage() {
 }
 // 點進大分類：小分類列表，再點進去看每一筆
 const catDetail = id => page => {
+  if (!view.period) view.period = nowPeriod();
   const c = catById(id), all = [...L.summarize(S.txs, S.cats, view.period, S.startDay)[c.type === 'income' ? 'incomeCats' : 'expenseCats']].find(x => x.id === id);
 
   if (!all) return { title: c.name, body: h('div', { className: 'empty' }, h('p', {}, '這個月沒有這類的帳')) };

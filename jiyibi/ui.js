@@ -51,7 +51,7 @@ function openDialog(d, dismissable = true) {
   let closing = false;
   const close = () => {
     if (closing) return; closing = true;
-    d.classList.remove('in');
+    d.classList.remove('in'); d.inert = true;
     // 視窗立刻放開操作，動畫跑完再移除
     setTimeout(() => { d.close(); d.remove(); }, T);
   };
@@ -84,7 +84,7 @@ function sheet(title, body, { done, tall } = {}) {
   let y0 = null, dy = 0;
   head.addEventListener('pointerdown', e => { if (!e.target.closest('button')) { y0 = e.clientY; dy = 0; head.setPointerCapture(e.pointerId); panel.style.transition = 'none'; } });
   head.addEventListener('pointermove', e => { if (y0 !== null) { dy = Math.max(0, e.clientY - y0); panel.style.transform = `translateY(${dy}px)`; } });
-  const drop = () => { if (y0 === null) return; y0 = null; panel.style.transition = ''; panel.style.transform = ''; if (dy > 110) close(); };
+  const drop = e => { if (y0 === null) return; y0 = null; panel.style.transition = ''; panel.style.transform = ''; if (e.type === 'pointerup' && dy > 110) close(); };
   head.addEventListener('pointerup', drop); head.addEventListener('pointercancel', drop);
   return { close, el: d };
 }
@@ -92,9 +92,11 @@ function sheet(title, body, { done, tall } = {}) {
 function alertBox(title, text, buttons, input) {
   const d = h('dialog', { className: 'alert', 'aria-label': title });
   const err = h('p', { className: 'err', role: 'alert', hidden: true });
+  let busy = false;
   const act = async b => {
+    if (busy) return; busy = true;
     try { if (b.run) await b.run(); close(); }
-    catch (x) { err.textContent = x.userMessage || '沒有存成功，請再試一次'; err.hidden = false; if (!x.userMessage) console.error(x); }
+    catch (x) { err.textContent = x.userMessage || '沒有存成功，請再試一次'; err.hidden = false; busy = false; if (!x.userMessage) console.error(x); }
   };
   const main = buttons[buttons.length - 1];
   d.append(h('form', { className: 'box', onsubmit: e => { e.preventDefault(); act(main); } },
@@ -113,7 +115,7 @@ function askText(title, value, label, run, props = {}) {
 function actionSheet(title, items) {
   const d = h('dialog', { className: 'sheet actions', 'aria-label': title });
   d.append(h('div', { className: 'panel' }, h('div', { className: 'group' }, h('p', { className: 'act-title' }, title),
-    items.map(x => h('button', { className: 'row center ' + (x.danger ? 'danger' : 'link'), onclick: () => { close(); setTimeout(x.run, T); } }, x.label))),
+    items.map(x => h('button', { className: 'row center ' + (x.danger ? 'danger' : 'link'), onclick: () => { close(); x.run(); /* 要在點擊當下執行，iPhone 才會跳出鍵盤 */ } }, x.label))),
   h('div', { className: 'group' }, h('button', { className: 'row center link bold', onclick: () => close() }, '取消'))));
   const close = openDialog(d);
 }
@@ -172,22 +174,25 @@ function sortable(rows, onOrder) {
   for (const { id, el } of rows) {
     const grip = h('button', { type: 'button', className: 'grip', 'aria-label': '拖曳排序，或按上下鍵' }, icon('grip', 22));
     const line = h('div', { className: 'sort-row', 'data-id': id }, el, grip);
-    let y0 = null;
+    let y0 = null, was = [];
     const step = dir => {
       const o = dir < 0 ? line.previousElementSibling : line.nextElementSibling;
       if (!o) return 0;
       dir < 0 ? o.before(line) : o.after(line);
       return dir * o.offsetHeight;
     };
-    grip.addEventListener('pointerdown', e => { e.preventDefault(); y0 = e.clientY; grip.setPointerCapture(e.pointerId); line.classList.add('lift'); });
+    grip.addEventListener('pointerdown', e => { e.preventDefault(); if (y0 !== null) return; y0 = e.clientY; was = [...box.children]; grip.setPointerCapture(e.pointerId); line.classList.add('lift'); });
     grip.addEventListener('pointermove', e => {
       if (y0 === null) return;
       let dy = e.clientY - y0;
-      const o = dy < 0 ? line.previousElementSibling : line.nextElementSibling;
-      if (o && Math.abs(dy) > o.offsetHeight / 2) { y0 += step(Math.sign(dy)); dy = e.clientY - y0; }
+      for (let o; (o = dy < 0 ? line.previousElementSibling : line.nextElementSibling) && Math.abs(dy) > o.offsetHeight / 2;) { y0 += step(Math.sign(dy)); dy = e.clientY - y0; }
       line.style.transform = `translateY(${dy}px)`;
     });
-    const end = () => { if (y0 === null) return; y0 = null; line.classList.remove('lift'); line.style.transform = ''; onOrder(order()); };
+    const end = e => {
+      if (y0 === null) return; y0 = null; line.classList.remove('lift'); line.style.transform = '';
+      if (e.type !== 'pointerup') box.append(...was); // 被系統中斷就放回原位
+      else if (was.some((x, i) => x !== box.children[i])) onOrder(order());
+    };
     grip.addEventListener('pointerup', end); grip.addEventListener('pointercancel', end);
     grip.addEventListener('keydown', e => { const d = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (d) { e.preventDefault(); if (step(d)) { onOrder(order()); } } });
     box.append(line);
@@ -231,12 +236,28 @@ function pop() {
   p.el.classList.remove('in'); under.el.classList.remove('under'); p.el.inert = true;
   setTimeout(() => p.el.remove(), T);
 }
-// 從螢幕左緣往右滑返回上一頁
+// 從螢幕左緣往右滑返回上一頁。先看方向，直的留給捲動
 function edgeBack(el, under) {
-  let x0 = null, dx = 0;
-  const strip = h('div', { className: 'edge' }); el.append(strip);
-  strip.addEventListener('pointerdown', e => { x0 = e.clientX; dx = 0; strip.setPointerCapture(e.pointerId); el.classList.add('drag'); under.classList.add('drag'); });
-  strip.addEventListener('pointermove', e => { if (x0 === null) return; dx = Math.max(0, e.clientX - x0); el.style.transform = `translateX(${dx}px)`; under.style.transform = `translateX(${-28 + 28 * dx / el.offsetWidth}%)`; });
-  const end = () => { if (x0 === null) return; x0 = null; el.classList.remove('drag'); under.classList.remove('drag'); if (dx > el.offsetWidth * .3) pop(); else el.style.transform = under.style.transform = ''; };
-  strip.addEventListener('pointerup', end); strip.addEventListener('pointercancel', end);
+  let id = null, x0 = 0, y0 = 0, dx = 0, drag = false;
+  const reset = () => { el.classList.remove('drag'); under.classList.remove('drag'); el.style.transform = under.style.transform = ''; };
+  el.addEventListener('pointerdown', e => { if (id === null && e.clientX - el.getBoundingClientRect().left < 24 && !e.target.closest('.grip')) { id = e.pointerId; x0 = e.clientX; y0 = e.clientY; dx = 0; drag = false; } });
+  el.addEventListener('pointermove', e => {
+    if (e.pointerId !== id) return;
+    dx = Math.max(0, e.clientX - x0);
+    if (!drag) {
+      const dy = Math.abs(e.clientY - y0);
+      if (dy > 10 && dy > dx) { id = null; return; }
+      if (dx < 10) return;
+      drag = true; el.classList.add('drag'); under.classList.add('drag');
+    }
+    el.style.transform = `translateX(${dx}px)`; under.style.transform = `translateX(${-28 + 28 * dx / el.offsetWidth}%)`;
+  });
+  const end = e => {
+    if (e.pointerId !== id) return; id = null;
+    if (!drag) return;
+    const back = e.type === 'pointerup' && dx > el.offsetWidth * .3 && el === topPage().el;
+    el.classList.remove('drag'); under.classList.remove('drag');
+    if (back) pop(); else reset();
+  };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
 }

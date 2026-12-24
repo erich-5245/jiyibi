@@ -43,7 +43,7 @@
         sub('concert', '演唱會', ['音樂節', 'livehouse', '見面會']),
         sub('kpop', '韓團周邊', ['韓團', '小卡', '周邊', '手燈', '應援', '專輯', '演唱會周邊']),
         sub('modelcar', '模型車', ['模型', '火車模型', '汽車模型', 'tomica', '多美', '風火輪']),
-        sub('game', '遊戲', ['steam', 'switch', '點數', '儲值', '課金']),
+        sub('game', '遊戲', ['steam', 'switch', '遊戲點數', '遊戲儲值', '課金', 'nba 2k', 'ps5']),
         sub('subscription', '訂閱', ['netflix', 'spotify', 'youtube', 'disney+', '會員費']),
       ]),
       cat('shopping', '購物', 'expense', ['網購', '蝦皮', 'momo', '百貨', '禮物'], [
@@ -87,62 +87,82 @@
     return x.getFullYear() === y && x.getMonth() === m - 1 && x.getDate() === d ? x : null;
   }
 
-  // 回傳 { item, amount|null, plus, date, dateGiven, badDate }
-  function parse(text, now = new Date()) {
-    let s = norm(text);
-    let date = null, badDate = false;
-
-    const md = s.match(/^(?:(\d{4})[/-])?(\d{1,2})[/](\d{1,2})(?!\d)|^(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)|^(\d{1,2})月(\d{1,2})[日號]?/);
-    if (md) {
-      const y = +(md[1] || md[4] || 0), m = +(md[2] || md[5] || md[7]), d = +(md[3] || md[6] || md[8]);
-      let x = validDate(y || now.getFullYear(), m, d);
-      // 沒寫年份又在未來，就當成去年（一月補記十二月的帳）
-      if (!y && (!x || ymd(x) > ymd(now))) x = validDate(now.getFullYear() - 1, m, d) || x;
-      if (x) date = ymd(x); else badDate = true;
-      s = s.slice(md[0].length).trim();
-    } else {
-      const rel = s.match(/(?:^|\s)(大前天|前天|昨天|昨晚|今天)/);
-      if (rel) {
-        date = ymd(addDays(now, -{ 大前天: 3, 前天: 2, 昨天: 1, 昨晚: 1, 今天: 0 }[rel[1]]));
-        s = norm(s.replace(rel[0], ' '));
-      }
-    }
-
-    s = s.replace(/7-11/g, '\uE000');
-    s = s.replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
-    s = s.replace(/(\d+(?:\.\d+)?)萬(\d{1,4})?/g, (_, a, b) =>
-      String(Math.round(a * 10000) + (b ? (b.length === 1 ? b * 1000 : +b) : 0)));
-    s = s.replace(/(\d+(?:\.\d+)?)k(?![a-z])/gi, (_, a) => String(Math.round(a * 1000)));
-
-    const N = '([+-]?)\\s*(?:NT)?\\$?\\s*([+-]?)(\\d+(?:\\.\\d+)?)\\s*(?:元|塊錢|塊)?';
-    const m = s.match(new RegExp(N + '$', 'i')) || s.match(new RegExp('^' + N + '(?=\\s|[^\\d\\w])', 'i')) ||
-      s.match(new RegExp('(?<=\\s)' + N + '(?=\\s)', 'i'));
-    let amount = null, plus = false;
+  // ---------- 看懂一句話 ----------
+  // 開頭的日期（12/20、2026-12-20、12月20日、12-20），或句子裡的昨天、前天
+  function takeDate(s, now, startOnly) {
+    const m = s.match(/^(?:(\d{4})[/-])?(\d{1,2})\/(\d{1,2})(?!\d)|^(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)|^(\d{1,2})月(\d{1,2})(?:[日號]|(?!\d))|^(?!7-11\b)(\d{1,2})-(\d{1,2})(?=\s)/);
     if (m) {
-      amount = Math.round(+m[3]);
-      plus = m[1] === '+' || m[2] === '+';
-      s = s.slice(0, m.index) + ' ' + s.slice(m.index + m[0].length);
-      if (!(amount > 0 && amount <= 99999999)) amount = null;
+      const y = +(m[1] || m[4] || 0), mo = +(m[2] || m[5] || m[7] || m[9]), d = +(m[3] || m[6] || m[8] || m[10]);
+      let x = validDate(y || now.getFullYear(), mo, d);
+      // 沒寫年份又在未來，就當成去年（一月補記十二月的帳）
+      if (!y && (!x || ymd(x) > ymd(now))) x = validDate(now.getFullYear() - 1, mo, d) || x;
+      return { s: s.slice(m[0].length).trim(), date: x ? ymd(x) : null, bad: !x };
     }
-    const item = norm(s.replace(/\uE000/g, '7-11'));
-    return { item, amount, plus, date: date || ymd(now), dateGiven: !!date, badDate };
+    const r = s.match(/(?:^|\s)(大前天|前天|昨天|昨晚|今天)/);
+    if (!r || startOnly && r.index) return { s, date: null, bad: false };
+    return { s: norm(s.replace(r[0], ' ')), date: ymd(addDays(now, -{ 大前天: 3, 前天: 2, 昨天: 1, 昨晚: 1, 今天: 0 }[r[1]])), bad: false };
   }
 
-  // 一句話記多筆：「午餐 120 飲料 50」或用頓號、逗號隔開。開頭的日期套用到每一筆。
-  // 只要有一段看不懂，就整句當成一筆
+  // 名稱裡本來就有數字或加號的詞，先蓋起來，免得被當成金額
+  const NAMES = /7-11|50嵐|85度c|nba ?2k\d*|(?:iphone|ipad|airpods|ps|xbox|switch|galaxy s|pixel|ios|windows|watch) ?\d{1,2}(?![\d,.])|\d+(?:c|d|k)(?=[\u3400-\u9fff])|\b[1-9][cd]\b|[a-z]\+(?=\s|$)/gi;
+  const COUNTERS = /^\s*(?:[月日號年度個杯張支枝瓶份次人天週樓點分歲吋碗盒包條件雙罐顆片台輛本時%/]|小時|公)/;
+  const NUM = '\\d+(?:,\\d{3})*(?!\\d)(?:\\.\\d+)?';
+  const AMOUNT = new RegExp(`([+-]?)\\s*(NT\\$?|\\$)?\\s*([+-]?)(${NUM}(?:\\+${NUM})*)(?:(萬)(?:(\\d{1,4})(?!\\d)(千)?)?|(千)|(k)(?![a-z0-9]))?\\s*(元|塊錢|塊|圓)?`, 'gi');
+  function scan(text) {
+    const names = [], s = text.replace(NAMES, x => { names.push(x); return String.fromCharCode(0xE000 + names.length - 1); });
+    const show = x => norm(x.replace(/[\uE000-\uE0FF]/g, c => names[c.charCodeAt(0) - 0xE000])).replace(/^[\s,、;:]+|[\s,、;:]+$/g, '');
+    const list = [];
+    for (const m of s.matchAll(AMOUNT)) {
+      let [all, s1, cur, s2, num, wan, rest, qian, qian2, k, unit] = m, start = m.index + all.length - all.trimStart().length;
+      const end = m.index + all.trimEnd().length;
+      if (k === 'K' && !num.includes('.')) continue; // 大寫 K 多半是名稱
+      if (s1 && /[a-z\d\uE000-\uE0FF]/i.test(s[start - 1] || '')) { if (/\d/.test(s[start - 1])) continue; s1 = ''; start++; }
+      const left = s[start - 1] || '', right = s.slice(end);
+      if (!s1 && !cur && /[a-z\d./-]/i.test(left)) continue; // 緊貼英文或另一個數字，例如 A4、1/2
+      if (/^[a-z\d./:%-]/i.test(right)) continue;
+      if (!unit && !cur && COUNTERS.test(right)) continue;
+      let n = num.split('+').reduce((a, x) => a + +x.replace(/,/g, ''), 0);
+      if (wan) n = n * 10000 + (rest ? (qian || rest.length === 1 ? rest * 1000 : +rest) : 0);
+      if (qian2 || k) n *= 1000;
+      n = Math.round(n);
+      list.push({ start, end, plus: (s1 || s2) === '+', amount: n > 0 && n <= 99999999 ? n : null, firm: !!(unit || cur || s1 || s2 || !right || /^[\s,;、]/.test(right)) });
+    }
+    return { s, show, list };
+  }
+
+  // 回傳 { item, amount|null, plus, date, dateGiven, badDate }
+  function parse(text, now = new Date()) {
+    const d = takeDate(norm(text), now), { s, show, list } = scan(d.s);
+    const firm = list.filter(x => x.firm), m = firm[firm.length - 1] || list[list.length - 1];
+    return { item: show(m ? s.slice(0, m.start) + ' ' + s.slice(m.end) : s), amount: m ? m.amount : null, plus: !!m && m.plus, date: d.date || ymd(now), dateGiven: !!d.date, badDate: d.bad };
+  }
+
+  // 一句話記多筆：「午餐 120 飲料 50」或用頓號、逗號隔開。
+  // 日期會套用到它後面的每一筆；只要有一段看不懂，就整句當成一筆
   function parseMany(text, now = new Date()) {
-    const one = [parse(text, now)];
+    const one = [parse(text, now)], out = [];
     if (one[0].badDate) return one;
-    const day = one[0].dateGiven ? one[0].date : null;
-    const parts = text.normalize('NFKC').replace(/7-11/g, '\uE000').split(/[、;\n]|,(?!\d{3}(?!\d))/).map(s => s.trim()).filter(Boolean).flatMap(s => {
-      const pair = /\s*([^\d\s+$-][^\d+$]*?)\s*([+-]?\s*(?:NT)?\$?\s*\d[\d,]*(?:\.\d+)?萬?)\s*(?:元|塊錢|塊)?(?=\s|$|[^\d\w])/giy;
-      const lead = s.match(/^(?:(?:\d{4}[/-])?\d{1,2}[/-]\d{1,2}(?!\d)|\d{1,2}月\d{1,2}[日號]?)\s*/), body = lead ? s.slice(lead[0].length) : s, out = [];
-      let m, end = 0;
-      while ((m = pair.exec(body))) { out.push(`${m[1]} ${m[2]}`); end = pair.lastIndex; }
-      return out.length > 1 && !body.slice(end).trim() ? out : [s];
-    }).map(s => parse(s.replace(/\uE000/g, '7-11'), now));
-    if (parts.length < 2 || parts.some(p => !p.item || p.amount == null || p.amount < 10 || p.badDate)) return one;
-    return parts.map(p => day && !p.dateGiven ? { ...p, date: day, dateGiven: true } : p);
+    let date = null;
+    const add = (piece, x, show) => {
+      const d = takeDate(show(piece), now);
+      if (d.bad || !d.s || x.amount == null) return false;
+      date = d.date || date;
+      out.push({ item: d.s, amount: x.amount, plus: x.plus, date: date || ymd(now), dateGiven: !!date, badDate: false });
+      return true;
+    };
+    for (const seg of text.normalize('NFKC').split(/[、;\n]|,(?!\d{3}(?!\d))/).map(norm).filter(Boolean)) {
+      const d = takeDate(seg, now, true);
+      if (d.bad) return one;
+      if (d.date) date = d.date;
+      if (!d.s) continue;
+      const { s, show, list } = scan(d.s);
+      if (!list.length) return one;
+      const gaps = list.map((x, i) => s.slice(i ? list[i - 1].end : 0, x.start)), tail = s.slice(list[list.length - 1].end);
+      if (gaps.every(g => show(g)) && !show(tail)) { if (!list.every((x, i) => add(gaps[i], x, show))) return one; }
+      else if (!show(gaps[0]) && [...gaps.slice(1), tail].every(g => show(g))) { if (!list.every((x, i) => add(gaps[i + 1] ?? tail, x, show))) return one; }
+      else return one;
+    }
+    return out.length > 1 ? out : one;
   }
 
   function mealByTime(now) {
@@ -163,7 +183,9 @@
       const w = key(word);
       if (w && t.includes(w)) hits.push({ w, len: w.length, rank, c, s, exact: w === t });
     };
-    const paying = /^(給|付|繳)/.test(t);
+    // 付出去的錢，就算提到薪資、利息、生活費也不是收入
+    const paying = /^(給|付|繳|匯|轉)|手續費|房貸|貸款|信用卡|卡費|給(家|媽|爸|弟|妹|哥|姊|姐|女友|男友|小孩|朋友)/.test(t);
+    if (!paying && /退款|退費|退稅|退貨/.test(t)) plus = true;
     const allowed = c => plus ? c.type === 'income' : !(paying && c.type === 'income');
 
     for (const [word, r] of Object.entries(rules)) {
@@ -317,6 +339,13 @@
     return { cats, ...remap(state, from, { cat: catId, sub: from.sub }) };
   }
 
+  // 帳指到的分類已經不在時，改放「其他」或「未細分」，這樣總額和分類加總才會一致
+  function fixRef(t, cats) {
+    const c = cats.find(x => x.id === t.cat && x.type === t.type);
+    if (!c) return { cat: t.type === 'income' ? 'income_other' : 'other', sub: null };
+    return { cat: t.cat, sub: c.subs.some(s => s.id === t.sub) ? t.sub : null };
+  }
+
   // 刪掉大分類，裡面的帳改放「其他」
   function deleteCat(state, id) {
     const c = state.cats.find(x => x.id === id), to = c.type === 'income' ? 'income_other' : 'other';
@@ -384,16 +413,16 @@
     const txs = b.txs.map((t, i) => {
       const d = t && typeof t.date === 'string' && t.date.match(/^(\d{4})-(\d\d)-(\d\d)$/);
       if (!d || !validDate(+d[1], +d[2], +d[3]) || !str(t.id) || ids.has(t.id) || !str(t.item) || !Number.isInteger(t.amount) || t.amount <= 0 ||
-        !Number.isFinite(t.created) || !ref(t) || ref(t).type !== t.type) bad(`備份檔第 ${i + 1} 筆資料有損壞`);
+        !Number.isFinite(t.created) || !['expense', 'income'].includes(t.type)) bad(`備份檔第 ${i + 1} 筆資料有損壞`);
       ids.add(t.id);
-      return { id: t.id, date: t.date, item: t.item, amount: t.amount, type: t.type, cat: t.cat, sub: t.sub, created: t.created, raw: str(t.raw) ? t.raw : `${t.item} ${t.amount}`,
+      return { id: t.id, date: t.date, item: t.item, amount: t.amount, type: t.type, ...fixRef(t, cats), created: t.created, raw: str(t.raw) ? t.raw : `${t.item} ${t.amount}`,
         ...(str(t.note) ? { note: t.note } : {}), ...(str(t.rec) ? { rec: t.rec } : {}) };
     });
     const rules = Object.fromEntries(Object.entries(b.rules || {}).filter(([, r]) => r && ref(r)).map(([k, r]) => [k, { cat: r.cat, sub: r.sub }]));
     return { txs, cats, rules, ...cleanPrefs(b, cats) };
   }
 
-  const api = { COLORS, ACCENTS, defaultCats, withLook, parse, parseMany, classify, summarize, toCSV, mergeSub, moveSub, deleteCat, readBackup, makeBackup, cleanPrefs,
+  const api = { COLORS, ACCENTS, defaultCats, withLook, parse, parseMany, classify, summarize, toCSV, mergeSub, moveSub, deleteCat, fixRef, readBackup, makeBackup, cleanPrefs,
     shiftPeriod, periodOf, periodRange, periodDays, daily, trend, compare, filterTxs, groupByDay, dueDate, firstDue, dueRecurring, ymd, key, norm };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Logic = api;
 })(typeof self !== 'undefined' ? self : this);

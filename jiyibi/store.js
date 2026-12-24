@@ -23,7 +23,7 @@ function readAll() {
     for (const n of KV) { const r = t.objectStore('kv').get(n); r.onsuccess = () => { kv[n] = r.result; }; }
     t.oncomplete = () => {
       const cats = kv.cats ? L.withLook(kv.cats) : L.defaultCats();
-      ok({ txs: txs.result, cats, rules: kv.rules || {}, ...L.cleanPrefs(kv, cats), lastBackup: kv.lastBackup || 0, since: kv.since || 0 });
+      ok({ txs: txs.result.map(t => ({ ...t, ...L.fixRef(t, cats) })), cats, rules: kv.rules || {}, ...L.cleanPrefs(kv, cats), lastBackup: kv.lastBackup || 0, since: kv.since || 0 });
     };
     t.onerror = () => no(t.error);
   });
@@ -47,7 +47,10 @@ function commit({ put = [], del = [], all = null, kv = {} }) {
   });
 }
 // 套用會同時改到分類和帳目的結果（合併、移動、刪除分類）
-const applyState = r => commit({ all: r.txs, kv: { cats: r.cats, rules: r.rules, recurring: r.recurring, ...(r.catBudgets ? { catBudgets: r.catBudgets } : {}) } });
+const applyState = async r => {
+  await commit({ all: r.txs, kv: { cats: r.cats, rules: r.rules, recurring: r.recurring, ...(r.catBudgets ? { catBudgets: r.catBudgets } : {}) } });
+  resetStats();
+};
 
 const catById = id => S.cats.find(c => c.id === id) || S.cats.find(c => c.id === 'other');
 const subName = (c, id) => { const s = c.subs.find(x => x.id === id); return s ? s.name : c.subs.length ? '未細分' : ''; };

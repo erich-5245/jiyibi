@@ -112,3 +112,30 @@ test('一次記多筆', () => {
   };
   for (const [i, o] of Object.entries(cases)) assert.equal(m(i), o, i);
 });
+
+test('名稱裡的數字、加號、K 不是金額', () => {
+  const p = x => { const r = L.parse(x, now); return `${r.item}|${r.amount}${r.plus ? '+' : ''}`; };
+  const cases = { 'Disney+ 270': 'Disney+|270', 'Apple TV+ 250': 'Apple TV+|250', '4K螢幕 8000': '4K螢幕|8000', 'NBA 2K': 'NBA 2K|null', '10K路跑': '10K路跑|null', '10K路跑 900': '10K路跑|900',
+    '50嵐': '50嵐|null', '85度C': '85度C|null', '85度C 120': '85度C|120', 'PS5': 'PS5|null', 'PS5 15000': 'PS5|15000', '買 iPhone 16': '買 iPhone 16|null', '買 iPhone 16 30000': '買 iPhone 16|30000', '12月 8000 房租': '12月 房租|8000',
+    '午餐 100+20': '午餐|120', '12月12500 房租': '12月 房租|12500', '3月1250': '3月|1250', '手機 1萬2千': '手機|12000', '球鞋 2.5k': '球鞋|2500', '薪水+35000': '薪水|35000+', '薪水 +35,000': '薪水|35000+',
+    'Uber 85': 'Uber|85', 'NT$120 午餐': '午餐|120', '120元 午餐': '午餐|120', '120午餐': '午餐|120', '電影票 2 張 640': '電影票 2 張|640', '午餐 99.5': '午餐|100', 'A4紙 50': 'A4紙|50', '午餐 100-20': '午餐 100-20|null', '房租 $8,000': '房租|8000', '3C 5000': '3C|5000', '停車 1小時 40': '停車 1小時|40' };
+  for (const [i, o] of Object.entries(cases)) assert.equal(p(i), o, i);
+  assert.equal(L.parse('12-20 早餐 60', now).date, '2026-12-20'); assert.equal(L.parse('7-11 早餐 60', now).date, '2026-12-25');
+});
+test('一次記多筆：審查找到的例子', () => {
+  const m = x => L.parseMany(x, now).map(p => `${p.item}|${p.amount}|${p.date.slice(8)}`).join(' / ');
+  const cases = { '房租 1萬5 水電 800': '房租|15000|25 / 水電|800|25', '球鞋 2.5k 襪子 200': '球鞋|2500|25 / 襪子|200|25', '買 3C 500 飲料 50': '買 3C|500|25 / 飲料|50|25', '50嵐 60 午餐 120': '50嵐|60|25 / 午餐|120|25',
+    '塑膠袋 2 便當 100': '塑膠袋|2|25 / 便當|100|25', '12-20 早餐 60 飲料 50': '早餐|60|20 / 飲料|50|20', '午餐 120, 昨天 晚餐 180': '午餐|120|25 / 晚餐|180|24', '午餐 120 昨天 晚餐 180': '午餐|120|25 / 晚餐|180|24',
+    '120 午餐 50 飲料': '午餐|120|25 / 飲料|50|25', '午餐 120、飲料': '午餐 、飲料|120|25', 'Disney+ 270 Netflix 390': 'Disney+|270|25 / Netflix|390|25', '昨天 午餐 100+20 飲料 50': '午餐|120|24 / 飲料|50|24' };
+  for (const [i, o] of Object.entries(cases)) assert.equal(m(i), o, i);
+});
+test('分類：審查找到的例子', () => {
+  const c = x => { const r = L.classify(x, { cats, now, date: '2026-12-25' }); return `${r.type === 'income' ? '+' : '-'}${r.cat}/${r.sub || ''}`; };
+  const cases = { '悠遊卡儲值': '-transport/', '全聯儲值': '-shopping/daily', '高鐵退款': '+income_other/', '衣服退款': '+income_other/', '信用卡利息': '-other/', '房貸利息': '-other/', '轉給媽媽生活費': '-other/', '匯生活費給家裡': '-other/',
+    '薪資轉帳手續費': '-other/', '媽媽給我生活費': '+allowance/', '薪資轉帳': '+salary/', 'Disney+': '-fun/subscription' };
+  for (const [i, o] of Object.entries(cases)) assert.equal(c(i), o, i);
+});
+test('分類已不存在的帳，還原時不會讓整份備份失效', () => {
+  const b = { app: 'jiyibi', version: 2, cats, rules: {}, txs: [{ ...state.txs[0], cat: 'gone', sub: 'x' }, { ...state.txs[1], sub: 'gone' }] };
+  assert.deepEqual(L.readBackup(JSON.stringify(b)).txs.map(t => [t.cat, t.sub]), [['other', null], ['transport', null]]);
+});

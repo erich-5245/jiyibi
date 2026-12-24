@@ -108,14 +108,14 @@ function quickPage() {
   }, { placeholder: '例如 捷運 25', maxLength: 40 });
   return { title: '快捷按鈕', actions: S.quick.length < 12 && h('button', { className: 'round', 'aria-label': '新增快捷按鈕', onclick: () => edit() }, icon('plus', 22)), body: [
     note('顯示在記帳輸入框上方。寫上金額（捷運 25）點一下就直接記；沒寫金額（午餐）會先填好，等你打金額。'),
-    S.quick.length ? sortable(S.quick.map((q, i) => ({ id: q, el: swipe(h('button', { className: 'row', onclick: () => edit(i) }, h('span', { className: 'name' }, q), h('span', { className: 'val' }, L.parse(q).amount != null ? '直接記' : '先填好')), () => saveKv({ quick: S.quick.filter(x => x !== q) })) })), o => saveKv({ quick: o }))
+    S.quick.length ? sortable(S.quick.map((q, i) => ({ id: q, el: swipe(h('button', { className: 'row', onclick: () => edit(i) }, h('span', { className: 'name' }, q), h('span', { className: 'val' }, isDirect(q) ? '直接記' : '先填好')), () => saveKv({ quick: S.quick.filter(x => x !== q) })) })), o => saveKv({ quick: o }))
       : h('div', { className: 'empty' }, h('p', {}, '還沒有快捷按鈕')),
     S.quick.length ? note('左滑刪除，按住右邊的橫線拖曳可以換順序。') : ''] };
 }
 
 function startDayPage() {
   return { title: '每月起算日', body: [note('例如生活費 5 號入帳，就選 5 號：12 月會從 12/5 算到 1/4。統計和預算都跟著變。'),
-    h('div', { className: 'group days' }, Array.from({ length: 28 }, (_, i) => h('button', { 'aria-pressed': String(S.startDay === i + 1), onclick: () => { view.period = ''; saveKv({ startDay: i + 1 }); } }, i + 1)))] };
+    h('div', { className: 'group days' }, Array.from({ length: 28 }, (_, i) => h('button', { 'aria-pressed': String(S.startDay === i + 1), onclick: () => saveKv({ startDay: i + 1 }).then(resetStats) }, i + 1)))] };
 }
 
 // ---------- 外觀 ----------
@@ -201,17 +201,23 @@ function manageSub(c, s) {
   const merge = () => choose(`合併「${s.name}」`, `${n} 筆帳會移過去，「${s.name}」會消失，不能還原。`, [[c.id + '|', `${c.name}／未細分`], ...others.sort((a, b) => (b.id === c.id) - (a.id === c.id)).flatMap(x => [...(x.id === c.id ? [] : [[x.id + '|', x.name + (x.subs.length ? '／未細分' : '')]]), ...x.subs.filter(y => y.id !== s.id).map(y => [x.id + '|' + y.id, `${x.name}／${y.name}`])])], async v => {
     const [cat, sub] = v.split('|'); await applyState(L.mergeSub(S, from, { cat, sub: sub || null })); refresh(); toast('已合併');
   });
-  const move = () => choose(`移動「${s.name}」`, `${n} 筆帳會跟著移到新的大分類。`, others.filter(x => x.id !== c.id && x.id !== 'other').map(x => [x.id, x.name]), async v => { checkName(S.cats, v, s.name); await applyState(L.moveSub(S, from, v)); refresh(); toast('已移動'); });
-  actionSheet(`${c.name}／${s.name}，${n} 筆`, [{ label: '改名', run: rename }, { label: '自動判斷的詞', run: words }, { label: '合併到另一個小分類', run: merge }, { label: '移到別的大分類', run: move },
+  const targets = others.filter(x => x.id !== c.id && x.id !== 'other');
+  const move = () => choose(`移動「${s.name}」`, `${n} 筆帳會跟著移到新的大分類。`, targets.map(x => [x.id, x.name]), async v => { checkName(S.cats, v, s.name); await applyState(L.moveSub(S, from, v)); refresh(); toast('已移動'); });
+  actionSheet(`${c.name}／${s.name}，${n} 筆`, [{ label: '改名', run: rename }, { label: '自動判斷的詞', run: words }, { label: '合併到另一個小分類', run: merge }, ...(targets.length ? [{ label: '移到別的大分類', run: move }] : []),
     { label: '刪除', danger: true, run: () => alertBox(`刪除「${s.name}」？`, `${n} 筆帳會留在「${c.name}／未細分」，不能還原。`, [{ label: '刪除', danger: true, run: async () => { await applyState(L.mergeSub(S, from, { cat: c.id, sub: null })); refresh(); toast('已刪除'); } }]) }]);
 }
 
 // ---------- 備份 ----------
 // 手機用分享選單存檔，電腦直接下載。使用者取消就回傳 false
+let sharing = false;
 async function saveFile(name, text, type) {
+  if (sharing) return false;
   const file = new File([text], name, { type });
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
+    sharing = true;
+    try { await navigator.share({ files: [file] }); return true; }
+    catch (e) { if (e.name !== 'AbortError') failed(oops('無法開啟分享選單，請再試一次')); return false; }
+    finally { sharing = false; }
   }
   const a = h('a', { href: URL.createObjectURL(file), download: name });
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
@@ -225,7 +231,7 @@ const exportCSV = () => saveFile(`記一筆-${today()}.csv`, L.toCSV(S.txs, S.ca
 const replaceAll = async (b, extra) => {
   const { txs, ...kv } = b;
   await commit({ all: txs, kv: { ...kv, ...extra } });
-  view.period = ''; applyTheme(); await runRecurring(); loadFeed(); refresh(true);
+  resetStats(); applyTheme(); await runRecurring(); loadFeed(); refresh(true);
 };
 function restore() {
   const input = h('input', { type: 'file', accept: '.txt,.json,text/plain,application/json', hidden: true, onchange: async () => {
