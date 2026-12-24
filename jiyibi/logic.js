@@ -90,42 +90,59 @@
   // ---------- 看懂一句話 ----------
   // 開頭的日期（12/20、2026-12-20、12月20日、12-20），或句子裡的昨天、前天
   function takeDate(s, now, startOnly) {
-    const m = s.match(/^(?:(\d{4})[/-])?(\d{1,2})\/(\d{1,2})(?!\d)|^(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)|^(\d{1,2})月(\d{1,2})(?:[日號]|(?!\d))|^(?!7-11\b)(\d{1,2})-(\d{1,2})(?=\s)/);
-    if (m) {
+    const m = s.match(/^(?:(\d{4})[/-])?(\d{1,2})\/(\d{1,2})(?!\d)|^(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)|^(\d{1,2})月(\d{1,2})(?:[日號]|(?![\d,.元塊]))|^(?!7-11\b)(\d{1,2})-(\d{1,2})(?=\s)/);
+    // 「1月99 iCloud」：沒寫「日」又不是真的日期，後面那個數字就是金額
+    if (m && !(m[7] && !/[日號]$/.test(m[0]) && !validDate(2024, +m[7], +m[8]))) {
       const y = +(m[1] || m[4] || 0), mo = +(m[2] || m[5] || m[7] || m[9]), d = +(m[3] || m[6] || m[8] || m[10]);
       let x = validDate(y || now.getFullYear(), mo, d);
       // 沒寫年份又在未來，就當成去年（一月補記十二月的帳）
       if (!y && (!x || ymd(x) > ymd(now))) x = validDate(now.getFullYear() - 1, mo, d) || x;
       return { s: s.slice(m[0].length).trim(), date: x ? ymd(x) : null, bad: !x };
     }
-    const r = s.match(/(?:^|\s)(大前天|前天|昨天|昨晚|今天)/);
-    if (!r || startOnly && r.index) return { s, date: null, bad: false };
-    return { s: norm(s.replace(r[0], ' ')), date: ymd(addDays(now, -{ 大前天: 3, 前天: 2, 昨天: 1, 昨晚: 1, 今天: 0 }[r[1]])), bad: false };
+    const r = s.match(/(^|[^目])(大前天|前天|昨天|昨晚|今天)的?/);
+    if (!r || startOnly && (r.index || r[1])) return { s, date: null, bad: false };
+    return { s: norm(s.replace(r[0], r[1] + ' ')), date: ymd(addDays(now, -{ 大前天: 3, 前天: 2, 昨天: 1, 昨晚: 1, 今天: 0 }[r[2]])), bad: false };
   }
 
   // 名稱裡本來就有數字或加號的詞，先蓋起來，免得被當成金額
-  const NAMES = /7-11|50嵐|85度c|nba ?2k\d*|(?:iphone|ipad|airpods|ps|xbox|switch|galaxy s|pixel|ios|windows|watch) ?\d{1,2}(?![\d,.])|\d+(?:c|d|k)(?=[\u3400-\u9fff])|\b[1-9][cd]\b|[a-z]\+(?=\s|$)/gi;
-  const COUNTERS = /^\s*(?:[月日號年度個杯張支枝瓶份次人天週樓點分歲吋碗盒包條件雙罐顆片台輛本時%/]|小時|公)/;
+  // （不要用 lookbehind，舊一點的 iPhone 會整個 App 打不開）
+  const NAMES = /7-11|小7(?!\d)|21世紀|50嵐|85度c|台北 ?101|\d{1,2}:\d{2}(?!\d)|買 ?\d+ ?送 ?\d+|9[258](?=無鉛|汽油)|nba ?2k\d*|(?:iphone|ipad|airpods|ps|xbox|switch|galaxy s|pixel|ios|windows|watch)(?: (?:pro|max|plus|air|mini|ultra|se))* ?\d{1,2}(?![\d,.])|\d+(?:c|d|k)(?=[\u3400-\u9fff])|\b[1-9][cd]\b|[a-z]\+(?=\s|$)/gi;
+  // 數字後面接量詞就是數量，不是錢；但「180 台鐵」「60 公車」「80 點心」的第一個字不是量詞
+  const COUNTERS = /^\s*(?:[月日號年度個杯張支枝瓶份次人天週樓點分歲吋碗盒包條件雙罐顆片台輛本時折%/]|小時|公[斤克里升尺分])/;
+  const NOUNS = /^\s*(?:台[鐵電灣北中南東新積塑大]|點[心數滴餐]|包[子包裹車裝膜]|日[用本式記票租卡]|月[票餅卡嫂子]|月租(?!金)|月費(?!用)|年[終貨糕菜票卡夜]|年費(?!用)|碗[粿公盤]|雙[拼人胞]|杯[子麵墊]|天[婦線然]|週[邊刊末卡]|盒[餐裝子]|瓶[裝子]|罐[頭裝]|個[人展]|支[架票]|人[蔘參]|本子|條碼|度假|分期|時[裝鐘]|折疊|號碼)/;
   const NUM = '\\d+(?:,\\d{3})*(?!\\d)(?:\\.\\d+)?';
-  const AMOUNT = new RegExp(`([+-]?)\\s*(NT\\$?|\\$)?\\s*([+-]?)(${NUM}(?:\\+${NUM})*)(?:(萬)(?:(\\d{1,4})(?!\\d)(千)?)?|(千)|(k)(?![a-z0-9]))?\\s*(元|塊錢|塊|圓)?`, 'gi');
+  const TERM = `${NUM}(?:萬(?:\\d千(?!層))?(?:\\d{1,4}(?!\\d)百?)?|千(?!層)(?:\\d{1,3}(?!\\d)百?)?|百(?!貨)(?:\\d{1,2}(?!\\d))?|k(?![a-z0-9]))?`;
+  const SUM = `${TERM}(?:(?:\\+\\s*|\\s+\\+\\s+|\\s+\\+(?=${TERM}\\s*(?:元|塊)?\\s*$))${TERM})*`;
+  const AMOUNT = new RegExp(`([+-]?)\\s*(NT\\$?|\\$)?\\s*([+-]?)(${SUM})\\s*(元|塊錢|塊|圓)?`, 'gi');
+  // 「1萬2千5」「3百5」「2.5k」換成數字；最後單獨一個數字是下一位（2千5 = 2500）
+  function value(term) {
+    const [, num, wan, qian, unit, tail, bai] = term.match(/^([\d,.]+)(?:(萬)(?:(\d)千)?|([千百k]))?(\d*)(百?)$/i);
+    const base = wan ? (qian ? 1000 : 10000) : { 千: 1000, 百: 100 }[unit] || 1;
+    const n = +num.replace(/,/g, '') * (wan ? 10000 : unit ? { 千: 1000, 百: 100 }[unit] || 1000 : 1) + (qian ? qian * 1000 : 0);
+    return n + (!tail ? 0 : bai ? tail * 100 : tail.length === 1 ? tail * base / 10 : +tail);
+  }
   function scan(text) {
-    const names = [], s = text.replace(NAMES, x => { names.push(x); return String.fromCharCode(0xE000 + names.length - 1); });
-    const show = x => norm(x.replace(/[\uE000-\uE0FF]/g, c => names[c.charCodeAt(0) - 0xE000])).replace(/^[\s,、;:]+|[\s,、;:]+$/g, '');
+    const names = [], hide = x => { names.push(x); return String.fromCharCode(0xE000 + names.length - 1); };
+    const s = text.replace(NAMES, hide)
+      .replace(/(\d{1,2})月(\d{1,2})(?![\d,.元塊日號])/g, (x, m, d) => validDate(2024, +m, +d) ? hide(x) : x)
+      // 711 是店名還是金額：在最前面、或接在上一筆金額後面，而且後面還有字，才是店名
+      .replace(/711(?=\s*[^\s\d.,元塊+$]|\s+\d)/g, (x, at, all) => /(?:^|\d\s|[去在到])$/.test(all.slice(0, at)) ? hide(x) : x);
+    const show = x => norm(x.replace(/[\uE000-\uE0FF]/g, c => names[c.charCodeAt(0) - 0xE000])).replace(/^[\s,、;:+]+|[\s,、;:]+$/g, '');
     const list = [];
     for (const m of s.matchAll(AMOUNT)) {
-      let [all, s1, cur, s2, num, wan, rest, qian, qian2, k, unit] = m, start = m.index + all.length - all.trimStart().length;
+      let [all, s1, cur, s2, sum, unit] = m, start = m.index + all.length - all.trimStart().length;
       const end = m.index + all.trimEnd().length;
-      if (k === 'K' && !num.includes('.')) continue; // 大寫 K 多半是名稱
+      if (/^\d+K$/.test(sum)) continue; // 大寫 K 多半是名稱
       if (s1 && /[a-z\d\uE000-\uE0FF]/i.test(s[start - 1] || '')) { if (/\d/.test(s[start - 1])) continue; s1 = ''; start++; }
       const left = s[start - 1] || '', right = s.slice(end);
       if (!s1 && !cur && /[a-z\d./-]/i.test(left)) continue; // 緊貼英文或另一個數字，例如 A4、1/2
       if (/^[a-z\d./:%-]/i.test(right)) continue;
-      if (!unit && !cur && COUNTERS.test(right)) continue;
-      let n = num.split('+').reduce((a, x) => a + +x.replace(/,/g, ''), 0);
-      if (wan) n = n * 10000 + (rest ? (qian || rest.length === 1 ? rest * 1000 : +rest) : 0);
-      if (qian2 || k) n *= 1000;
-      n = Math.round(n);
-      list.push({ start, end, plus: (s1 || s2) === '+', amount: n > 0 && n <= 99999999 ? n : null, firm: !!(unit || cur || s1 || s2 || !right || /^[\s,;、]/.test(right)) });
+      const n = Math.round(sum.split('+').reduce((a, x) => a + value(x.trim()), 0));
+      // 「180 台○○」這種大數字又隔空白的，也當成金額
+      if (!unit && !cur && COUNTERS.test(right) && !NOUNS.test(right) && !(n >= 50 && /^\s+[^\s年度天分號月日][\u3400-\u9fff]/.test(right))) continue;
+      // 「生活費 -2000」是支出；「薪水-35000」「薪水 - 35000」只是分隔用的橫線
+      const minus = s2 === '-' || s1 === '-' && /^$|\s/.test(left) && !/\s/.test(s[start + 1]);
+      list.push({ start, end, plus: (s1 || s2) === '+', minus, amount: n > 0 && n <= 99999999 ? n : null, firm: !!(unit || cur || s1 || s2 || !right || /^[\s,;、]/.test(right)) });
     }
     return { s, show, list };
   }
@@ -134,7 +151,7 @@
   function parse(text, now = new Date()) {
     const d = takeDate(norm(text), now), { s, show, list } = scan(d.s);
     const firm = list.filter(x => x.firm), m = firm[firm.length - 1] || list[list.length - 1];
-    return { item: show(m ? s.slice(0, m.start) + ' ' + s.slice(m.end) : s), amount: m ? m.amount : null, plus: !!m && m.plus, date: d.date || ymd(now), dateGiven: !!d.date, badDate: d.bad };
+    return { item: show(m ? s.slice(0, m.start) + ' ' + s.slice(m.end) : s), amount: m ? m.amount : null, plus: !!m && m.plus, minus: !!m && m.minus, date: d.date || ymd(now), dateGiven: !!d.date, badDate: d.bad };
   }
 
   // 一句話記多筆：「午餐 120 飲料 50」或用頓號、逗號隔開。
@@ -147,7 +164,7 @@
       const d = takeDate(show(piece), now);
       if (d.bad || !d.s || x.amount == null) return false;
       date = d.date || date;
-      out.push({ item: d.s, amount: x.amount, plus: x.plus, date: date || ymd(now), dateGiven: !!date, badDate: false });
+      out.push({ item: d.s, amount: x.amount, plus: x.plus, minus: x.minus, date: date || ymd(now), dateGiven: !!date, badDate: false });
       return true;
     };
     for (const seg of text.normalize('NFKC').split(/[、;\n]|,(?!\d{3}(?!\d))/).map(norm).filter(Boolean)) {
@@ -155,12 +172,16 @@
       if (d.bad) return one;
       if (d.date) date = d.date;
       if (!d.s) continue;
+      // 日期寫在這一段的最後面（早餐 60 午餐 120 昨天），只套用在這一段
+      const last = d.s.match(/\s*(大前天|前天|昨天|昨晚|今天)$/), before = date;
+      if (last) { date = takeDate(last[1], now).date; d.s = d.s.slice(0, last.index); if (!d.s) return one; }
       const { s, show, list } = scan(d.s);
       if (!list.length) return one;
       const gaps = list.map((x, i) => s.slice(i ? list[i - 1].end : 0, x.start)), tail = s.slice(list[list.length - 1].end);
       if (gaps.every(g => show(g)) && !show(tail)) { if (!list.every((x, i) => add(gaps[i], x, show))) return one; }
       else if (!show(gaps[0]) && [...gaps.slice(1), tail].every(g => show(g))) { if (!list.every((x, i) => add(gaps[i + 1] ?? tail, x, show))) return one; }
       else return one;
+      if (last) date = before;
     }
     return out.length > 1 ? out : one;
   }
@@ -176,7 +197,7 @@
   }
 
   // rules: { "小卡": {type, cat, sub} }，使用者改過分類後記住的詞
-  function classify(item, { plus = false, date, now = new Date(), cats, rules = {} }) {
+  function classify(item, { plus = false, minus = false, date, now = new Date(), cats, rules = {} }) {
     const t = key(item);
     const hits = [];
     const add = (word, c, s, rank) => {
@@ -184,8 +205,9 @@
       if (w && t.includes(w)) hits.push({ w, len: w.length, rank, c, s, exact: w === t });
     };
     // 付出去的錢，就算提到薪資、利息、生活費也不是收入
-    const paying = /^(給|付|繳|匯|轉)|手續費|房貸|貸款|信用卡|卡費|給(家|媽|爸|弟|妹|哥|姊|姐|女友|男友|小孩|朋友)/.test(t);
-    if (!paying && /退款|退費|退稅|退貨/.test(t)) plus = true;
+    const refund = !minus && /退款|退費|退稅|退貨|刷退|退票|退押金|退訂金|退還/.test(t) && !/手續費|運費|郵資|包材|寄|退款給(?!我)/.test(t);
+    const paying = minus || !refund && /^給(?!我)|^[付繳匯](?!入)|^轉(?!入|帳)|手續費|[房學車信卡]貸|貸款|分期|信用卡|卡費|幫.{1,4}[付繳給出]|寄.*(回家|給(?!我))|給(家|媽|爸|弟|妹|哥|姊|姐|女友|男友|小孩|朋友)/.test(t);
+    if (refund) plus = true;
     const allowed = c => plus ? c.type === 'income' : !(paying && c.type === 'income');
 
     for (const [word, r] of Object.entries(rules)) {
@@ -204,6 +226,12 @@
     // 但被更長的詞包住的不算，例如「uber eats」裡的「uber」
     for (let i = hits.length - 1; i >= 0; i--) {
       if (hits[i].rank < 3 && hits.some(o => o.len > hits[i].len && o.w.includes(hits[i].w))) hits.splice(i, 1);
+    }
+    // 「打工便當」是花錢，「餐廳打工」是收入：收入的詞在最後面才算收入
+    const isIn = x => x.c.type === 'income';
+    if (hits.some(isIn) && !hits.every(isIn)) {
+      const income = hits.some(x => isIn(x) && t.endsWith(x.w));
+      for (let i = hits.length - 1; i >= 0; i--) if (hits[i].rank < 3 && isIn(hits[i]) !== income) hits.splice(i, 1);
     }
     hits.sort((a, b) => (b.rank > 1) - (a.rank > 1) || b.len - a.len || b.rank - a.rank);
     let h = hits[0];

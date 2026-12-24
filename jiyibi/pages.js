@@ -35,7 +35,7 @@ async function submitEntry(text) {
 }
 async function record(list, text, now) {
   const at = Date.now(), first = !S.txs.length;
-  const txs = list.map(({ p, raw }, i) => ({ id: newId(), date: p.date, item: p.item, amount: p.amount, ...L.classify(p.item, { plus: p.plus, date: p.date, now, cats: S.cats, rules: S.rules }), created: at + i, raw }));
+  const txs = list.map(({ p, raw }, i) => ({ id: newId(), date: p.date, item: p.item, amount: p.amount, ...L.classify(p.item, { plus: p.plus, minus: p.minus, date: p.date, now, cats: S.cats, rules: S.rules }), created: at + i, raw }));
   const cur = inRange(nowPeriod()), spent = id => sumOf(x => x.type === 'expense' && cur(x) && (!id || x.cat === id));
   const ids = ['', ...new Set(txs.filter(t => t.type === 'expense').map(t => t.cat))], before = ids.map(spent);
   await commit({ put: txs, kv: S.since ? {} : { since: at } });
@@ -93,7 +93,7 @@ function chatPage() {
     const { p } = mergePending(L.parse(text), text), ok = p.item && !p.badDate;
     hint.classList.toggle('on', !!ok);
     if (!ok) return;
-    const c = L.classify(p.item, { plus: p.plus, date: p.date, cats: S.cats, rules: S.rules });
+    const c = L.classify(p.item, { plus: p.plus, minus: p.minus, date: p.date, cats: S.cats, rules: S.rules });
     hint.replaceChildren(catIcon(catById(c.cat), 'tiny'), h('span', {}, [pathOf(c), p.amount != null && money(p.amount), p.dateGiven && dayLabel(p.date)].filter(Boolean).join(' · ')));
   }
   const page = { name: '記帳', input, el: h('section', { className: 'page chat' }, head, box, h('div', { className: 'dock' }, hint, quick, form)) };
@@ -121,7 +121,7 @@ function chatPage() {
     // 快捷：有金額就直接記，沒有就填進輸入框
     quick.hidden = !S.quick.length;
     quick.replaceChildren(...S.quick.map(q => h('button', { className: 'chip', onmousedown: e => e.preventDefault(), onclick: async () => {
-      if (isDirect(q)) { pending = null; const made = await go(q); if (made && made.length) toast(`已記 ${q}`, { label: '復原', run: () => commit({ del: made.map(t => t.id) }).then(() => { feed = feed.filter(m => !made.some(t => t.id === m.id)); refresh(); }, failed) }); }
+      if (isDirect(q)) { if (document.body.classList.contains('typing')) input.focus(); pending = null; const made = await go(q); if (made && made.length) toast(`已記 ${q}`, { label: '復原', run: () => commit({ del: made.map(t => t.id) }).then(() => { feed = feed.filter(m => !made.some(t => t.id === m.id)); refresh(); }, failed) }); }
       else { input.value = q.trim() + ' '; drawHint(); input.focus(); }
     } }, q)));
   };

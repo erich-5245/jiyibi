@@ -238,9 +238,9 @@ function pop() {
 }
 // 從螢幕左緣往右滑返回上一頁。先看方向，直的留給捲動
 function edgeBack(el, under) {
-  let id = null, x0 = 0, y0 = 0, dx = 0, drag = false;
+  let id = null, x0 = 0, y0 = 0, dx = 0, drag = false, moved = 0;
   const reset = () => { el.classList.remove('drag'); under.classList.remove('drag'); el.style.transform = under.style.transform = ''; };
-  el.addEventListener('pointerdown', e => { if (id === null && e.clientX - el.getBoundingClientRect().left < 24 && !e.target.closest('.grip')) { id = e.pointerId; x0 = e.clientX; y0 = e.clientY; dx = 0; drag = false; } });
+  el.addEventListener('pointerdown', e => { moved = 0; if (id === null && e.clientX - el.getBoundingClientRect().left < 24 && !e.target.closest('.grip')) { id = e.pointerId; x0 = e.clientX; y0 = e.clientY; dx = 0; drag = false; } });
   el.addEventListener('pointermove', e => {
     if (e.pointerId !== id) return;
     dx = Math.max(0, e.clientX - x0);
@@ -248,16 +248,19 @@ function edgeBack(el, under) {
       const dy = Math.abs(e.clientY - y0);
       if (dy > 10 && dy > dx) { id = null; return; }
       if (dx < 10) return;
-      drag = true; el.classList.add('drag'); under.classList.add('drag');
+      drag = true; el.setPointerCapture(id); el.classList.add('drag'); under.classList.add('drag');
     }
     el.style.transform = `translateX(${dx}px)`; under.style.transform = `translateX(${-28 + 28 * dx / el.offsetWidth}%)`;
   });
   const end = e => {
     if (e.pointerId !== id) return; id = null;
     if (!drag) return;
+    moved = Date.now();
     const back = e.type === 'pointerup' && dx > el.offsetWidth * .3 && el === topPage().el;
     el.classList.remove('drag'); under.classList.remove('drag');
     if (back) pop(); else reset();
   };
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  // 滑到一半放手，不要變成點到手指下的按鈕
+  el.addEventListener('click', e => { if (Date.now() - moved < 400) { e.preventDefault(); e.stopPropagation(); } }, true);
 }
