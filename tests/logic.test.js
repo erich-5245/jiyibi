@@ -162,3 +162,44 @@ test('第二輪審查：收入還是支出', () => {
   for (const x of inc) assert.equal(c(x), 'income', x);
   for (const x of exp) assert.equal(c(x), 'expense', x);
 });
+
+// ---------- 2.1 ----------
+const mk = (id, date, item, amount, o = {}) => ({ id, date, item, amount, type: 'expense', cat: 'food', sub: null, created: 1, raw: item, ...o });
+test('今天還能花多少', () => {
+  const day = '2026-12-22', tx = [mk('a', '2026-12-01', 'x', 7000), mk('b', day, 'y', 100), mk('c', '2026-11-30', 'z', 999), mk('d', day, 'w', 5000, { type: 'income' })];
+  assert.deepEqual(L.allowance(tx, 10000, 1, day), { per: 300, left: 200, daysLeft: 10, reserved: 0, rest: 2900 });
+  const rec = { on: true, type: 'expense', amount: 1000, day: 31, next: '2026-12' };
+  assert.equal(L.allowance(tx, 10000, 1, day, [rec, { ...rec, on: false }, { ...rec, type: 'income' }, { ...rec, next: '2027-01' }]).per, 200);
+  assert.equal(L.allowance(tx, 5000, 1, day).left, -100);
+  assert.equal(L.allowance([mk('a', '2026-12-04', 'x', 100), mk('b', '2026-12-05', 'x', 100)], 3100, 5, '2027-01-04').daysLeft, 1);
+  assert.equal(L.allowance([mk('a', '2026-12-04', 'x', 100), mk('b', '2026-12-05', 'x', 100)], 3100, 5, '2027-01-04').left, 3000);
+});
+test('建議常記的帳', () => {
+  const tx = []; for (let i = 1; i <= 6; i++) { tx.push(mk('m' + i, `2026-12-0${i}`, '捷運', 25), mk('l' + i, `2026-12-0${i}`, '午餐', 100 + i), mk('o' + i, '2026-09-01', '舊的', 10), mk('r' + i, `2026-12-0${i}`, '房租', 9, { rec: 'q' }), mk('s' + i, '2026-12-01', '同天', 5), mk('p' + i, `2026-12-0${i}`, 'iPhone 16', 5)); }
+  const f = (q = [], n = []) => L.suggestQuick(tx, q, n, '2026-12-25').map(x => x.text).sort();
+  assert.deepEqual(f(), ['iPhone 16 5', '午餐', '捷運 25'].sort());
+  assert.deepEqual(f(['捷運', '午餐']), ['iPhone 16 5', '捷運 25'].sort());
+  assert.deepEqual(f(['捷運 25'], ['午餐', 'iPhone 16 5']), []);
+});
+test('活動標籤', () => {
+  assert.deepEqual(L.takeTag('門票 3800 #首爾行'), { text: '門票 3800', tag: '首爾行' });
+  assert.deepEqual(L.takeTag('＃首爾行 門票 3800'), { text: '門票 3800', tag: '首爾行' });
+  assert.equal(L.takeTag('座位 #12 300').tag, ''); assert.equal(L.takeTag('C#課 300').tag, '');
+  assert.match(L.toCSV([mk('a', '2026-12-01', '門票', 5, { ev: 'e' })], cats, [{ id: 'e', name: '首爾行' }]), /,首爾行\r\n$/);
+  assert.equal(L.filterTxs([mk('a', '2026-12-01', '門票', 5, { ev: 'e' })], cats, { q: '首爾' }, [{ id: 'e', name: '首爾行' }]).length, 1);
+});
+test('備份帶著活動；合併只補缺的帳', () => {
+  const base = (txs, o = {}) => ({ txs, cats: L.defaultCats(), rules: {}, ...L.cleanPrefs({}, cats), ...o });
+  const mine = base([mk('1', '2026-12-01', '午餐', 100), mk('9', '2026-12-02', '捷運', 25)], { budget: 5, events: [{ id: 'k', name: '首爾行' }] });
+  const theirs = base([mk('1', '2026-12-01', '午餐改', 999), mk('2', '2026-12-02', '捷運', 25), mk('3', '2026-12-02', '捷運', 25, { ev: 'e' }), mk('s5', '2026-12-03', '假的', 1), mk('4', '2026-12-04', '飼料', 300, { cat: 'pet', sub: 'dry', ev: 'e2' }), mk('5', '2026-12-04', '手搖', 60, { sub: 'mine' })],
+    { budget: 777, events: [{ id: 'e', name: '首爾行' }, { id: 'e2', name: '貓' }], rules: { 飼料: { cat: 'pet', sub: 'dry' } } });
+  theirs.cats.unshift({ id: 'pet', name: '寵物', type: 'expense', kw: [], icon: '🐶', color: 'red', subs: [{ id: 'dry', name: '飼料', kw: [] }] }, { id: 'unused', name: '沒用到', type: 'expense', kw: [], icon: '🐶', color: 'red', subs: [] });
+  theirs.cats.find(c => c.id === 'food').subs.push({ id: 'mine', name: '飲料零食', kw: [] });
+  const b = L.readBackup(L.makeBackup(theirs)); assert.equal(b.txs[2].ev, 'e');
+  const m = L.mergeBackup(mine, b);
+  assert.deepEqual(m.put.map(t => [t.id, t.cat, t.sub, t.ev]), [['3', 'food', null, 'k'], ['4', 'pet', 'dry', 'e2'], ['5', 'food', 'drinks', undefined]]);
+  assert.deepEqual([m.dup, m.sample], [2, 1]); assert.equal(m.kv.cats.some(c => c.id === 'unused'), false); assert.equal(m.kv.cats.at(-6).id !== undefined, true);
+  assert.deepEqual(m.kv.rules, { 飼料: { cat: 'pet', sub: 'dry' } }); assert.equal(mine.cats.some(c => c.id === 'pet'), false);
+  const again = L.mergeBackup({ ...mine, ...m.kv, txs: [...mine.txs, ...m.put] }, b); assert.equal(again.put.length, 0);
+  assert.equal(L.readBackup(L.makeBackup({ ...mine, ...m.kv, txs: [...mine.txs, ...m.put] })).txs.length, 5);
+});

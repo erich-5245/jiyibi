@@ -3,7 +3,7 @@
 const L = Logic;
 const PREVIEW = location.pathname.includes('/preview/');
 const DB_NAME = PREVIEW ? 'jiyibi-preview' : 'jiyibi';
-const KV = ['cats', 'rules', 'budget', 'catBudgets', 'startDay', 'quick', 'theme', 'recurring', 'lastBackup', 'since'];
+const KV = ['cats', 'rules', 'budget', 'catBudgets', 'startDay', 'quick', 'theme', 'recurring', 'events', 'evOn', 'noQuick', 'lastBackup', 'since'];
 let db, S;
 
 const today = () => L.ymd(new Date());

@@ -296,14 +296,15 @@
     return { partial, now: sum(days[0], partial ? today : days[days.length - 1]), prev: sum(prevDays[0], cut) };
   }
 
-  function filterTxs(txs, cats, { q = '', type = '', cat = '', sub } = {}) {
+  function filterTxs(txs, cats, { q = '', type = '', cat = '', sub } = {}, events = []) {
+    const tag = new Map(events.map(e => [e.id, '#' + e.name]));
     const words = key(q).split(' ').filter(Boolean);
     const names = new Map();
     for (const c of cats) { names.set(c.id + '/', c.name); for (const s of c.subs) names.set(c.id + '/' + s.id, c.name + ' ' + s.name); }
     return txs.filter(t => {
       if (type && t.type !== type || cat && t.cat !== cat || sub !== undefined && t.sub !== sub) return false;
       if (!words.length) return true;
-      const hay = key(`${t.item} ${t.note || ''} ${names.get(t.cat + '/' + (t.sub || '')) || ''} ${t.amount} ${t.date}`);
+      const hay = key(`${t.item} ${t.note || ''} ${names.get(t.cat + '/' + (t.sub || '')) || ''} ${t.amount} ${t.date} ${tag.get(t.ev) || ''}`);
       return words.every(w => hay.includes(w.replace(/^\$/, '').replace(/^(\d+),(\d{3})$/, '$1$2')));
     }).sort(byDate);
   }
@@ -314,6 +315,41 @@
       const g = out[out.length - 1]; g.items.push(t); g[t.type] += t.amount;
     }
     return out;
+  }
+
+  // ---------- 今天還能花多少 ----------
+  // 剩下的預算先扣掉這期還沒扣款的固定支出，再平均分給剩下的每一天（含今天）
+  function allowance(txs, budget, startDay, today, recs = []) {
+    const days = periodDays(periodOf(today, startDay), startDay), end = days[days.length - 1];
+    const mine = txs.filter(t => t.type === 'expense' && t.date >= days[0] && t.date <= end);
+    const now = total(mine.filter(t => t.date === today)), other = total(mine) - now;
+    let reserved = 0;
+    for (const r of recs) if (r.on && r.type === 'expense') for (let m = r.next; dueDate(m, r.day) <= end; m = shiftPeriod(m, 1)) if (dueDate(m, r.day) > today) reserved += r.amount;
+    const daysLeft = days.filter(d => d >= today).length, per = Math.max(0, Math.floor((budget - other - reserved) / daysLeft));
+    return { per, left: per - now, daysLeft, reserved, rest: budget - other - now };
+  }
+
+  // ---------- 常記的帳 ----------
+  // 最近 60 天：同樣的項目和金額記過 4 次以上建議「捷運 25」；金額不固定但記過 6 次以上建議「午餐」
+  function suggestQuick(txs, quick, no, today) {
+    const [y, m, d] = today.split('-').map(Number), from = ymd(new Date(y, m - 1, d - 60)), full = new Map(), name = new Map();
+    const add = (map, text, t) => { const k = key(text), x = map.get(k) || { text, n: 0, days: new Set(), last: '' }; x.n++; x.days.add(t.date); if (t.date > x.last) x.last = t.date; map.set(k, x); };
+    for (const t of txs) if (t.type === 'expense' && !t.rec && t.date >= from && t.date <= today && t.item.length <= 20) { add(full, `${t.item} ${t.amount}`, t); add(name, t.item, t); }
+    const skip = new Set([...quick, ...no].map(key)), at = parseDay(today);
+    const ok = (x, n) => x.n >= n && x.days.size >= 3 && !skip.has(key(x.text));
+    const good = [...full.values()].filter(x => { const p = parse(x.text, at); return ok(x, 4) && p.amount != null && !p.dateGiven && key(`${p.item} ${p.amount}`) === key(x.text) && parseMany(x.text, at).length === 1; });
+    const covered = [...quick, ...no, ...good.map(x => x.text)].map(q => key(parse(q, at).item));
+    const names = [...name.values()].filter(x => { const p = parse(x.text, at); return ok(x, 6) && p.amount == null && !p.dateGiven && !covered.includes(key(x.text)); });
+    return [...good, ...names].sort((a, b) => b.n - a.n || b.last.localeCompare(a.last)).map(x => ({ text: x.text, n: x.n }));
+  }
+  const parseDay = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d, 12); };
+
+  // ---------- 活動標籤 ----------
+  // 「門票 3800 #首爾行」拆成一般的句子和活動名稱
+  function takeTag(text) {
+    const s = text.normalize('NFKC'), m = s.match(/(?:^|\s)#([^\s#,、;]{1,20})(?=$|[\s,、;])/);
+    if (!m || /^\d+$/.test(m[1])) return { text, tag: '' };
+    return { text: norm(s.replace(m[0], ' ')), tag: m[1] };
   }
 
   // ---------- 固定收支 ----------
@@ -334,7 +370,7 @@
     return { txs, recurring };
   }
 
-  function toCSV(txs, cats) {
+  function toCSV(txs, cats, events = []) {
     const q = v => {
       let s = String(v);
       if (/^[=+\-@\t]/.test(s)) s = "'" + s; // 避免 Excel 當成公式執行
@@ -342,9 +378,9 @@
     };
     const rows = [...txs].sort((a, b) => a.date.localeCompare(b.date) || a.created - b.created).map(t => {
       const c = cats.find(x => x.id === t.cat), s = c && c.subs.find(x => x.id === t.sub);
-      return [t.date, t.type === 'income' ? '收入' : '支出', c ? c.name : '', s ? s.name : (c && c.subs.length ? '未細分' : ''), t.item, t.amount, t.note || ''].map(q).join(',');
+      return [t.date, t.type === 'income' ? '收入' : '支出', c ? c.name : '', s ? s.name : (c && c.subs.length ? '未細分' : ''), t.item, t.amount, t.note || '', (events.find(e => e.id === t.ev) || { name: '' }).name].map(q).join(',');
     });
-    return '\uFEFF' + ['日期,收支,大分類,小分類,項目,金額,備註', ...rows].join('\r\n') + '\r\n';
+    return '\uFEFF' + ['日期,收支,大分類,小分類,項目,金額,備註,活動', ...rows].join('\r\n') + '\r\n';
   }
 
   // 把小分類 from 併入 to（to.sub 為 null 代表未細分）。回傳新的 cats、txs、rules，不改原本的。
@@ -399,8 +435,11 @@
   const isMoney = n => Number.isInteger(n) && n > 0 && n <= 99999999;
   // 讀進來的設定不完整或不合理時，用預設值補上
   function cleanPrefs(p, cats) {
-    const o = p && typeof p === 'object' ? p : {}, th = o.theme || {};
+    const o = p && typeof p === 'object' ? p : {}, th = o.theme || {}, seen = new Set();
+    const events = (Array.isArray(o.events) ? o.events : []).filter(e => e && typeof e.id === 'string' && e.id && typeof e.name === 'string' && e.name.trim() && !seen.has(e.id) && seen.add(e.id)).map(e => ({ id: e.id, name: e.name.slice(0, 20) }));
     return {
+      events, evOn: events.some(e => e.id === o.evOn) ? o.evOn : '',
+      noQuick: Array.isArray(o.noQuick) ? o.noQuick.filter(x => typeof x === 'string').slice(-50) : [],
       budget: isMoney(o.budget) ? o.budget : 0,
       catBudgets: Object.fromEntries(Object.entries(o.catBudgets || {}).filter(([k, v]) => isMoney(v) && cats.some(c => c.id === k && c.type === 'expense'))),
       startDay: Number.isInteger(o.startDay) && o.startDay >= 1 && o.startDay <= 28 ? o.startDay : 1,
@@ -415,7 +454,7 @@
   }
 
   const makeBackup = s => JSON.stringify({ app: 'jiyibi', version: 2, txs: s.txs, cats: s.cats, rules: s.rules, budget: s.budget,
-    catBudgets: s.catBudgets, startDay: s.startDay, quick: s.quick, theme: s.theme, recurring: s.recurring });
+    catBudgets: s.catBudgets, startDay: s.startDay, quick: s.quick, theme: s.theme, recurring: s.recurring, events: s.events, evOn: s.evOn, noQuick: s.noQuick });
 
   // 檢查備份檔；格式不對就丟出錯誤，不會動到現有資料
   function readBackup(text) {
@@ -437,20 +476,57 @@
       const c = cats.find(x => x.id === r.cat);
       return c && (r.sub === null || c.subs.some(s => s.id === r.sub)) ? c : null;
     };
-    const ids = new Set();
+    const prefs = cleanPrefs(b, cats), ids = new Set();
     const txs = b.txs.map((t, i) => {
       const d = t && typeof t.date === 'string' && t.date.match(/^(\d{4})-(\d\d)-(\d\d)$/);
       if (!d || !validDate(+d[1], +d[2], +d[3]) || !str(t.id) || ids.has(t.id) || !str(t.item) || !Number.isInteger(t.amount) || t.amount <= 0 ||
         !Number.isFinite(t.created) || !['expense', 'income'].includes(t.type)) bad(`備份檔第 ${i + 1} 筆資料有損壞`);
       ids.add(t.id);
       return { id: t.id, date: t.date, item: t.item, amount: t.amount, type: t.type, ...fixRef(t, cats), created: t.created, raw: str(t.raw) ? t.raw : `${t.item} ${t.amount}`,
-        ...(str(t.note) ? { note: t.note } : {}), ...(str(t.rec) ? { rec: t.rec } : {}) };
+        ...(str(t.note) ? { note: t.note } : {}), ...(str(t.rec) ? { rec: t.rec } : {}), ...(prefs.events.some(e => e.id === t.ev) ? { ev: t.ev } : {}) };
     });
     const rules = Object.fromEntries(Object.entries(b.rules || {}).filter(([, r]) => r && ref(r)).map(([k, r]) => [k, { cat: r.cat, sub: r.sub }]));
-    return { txs, cats, rules, ...cleanPrefs(b, cats) };
+    return { txs, cats, rules, ...prefs };
   }
 
-  const api = { COLORS, ACCENTS, defaultCats, withLook, parse, parseMany, classify, summarize, toCSV, mergeSub, moveSub, deleteCat, fixRef, readBackup, makeBackup, cleanPrefs,
+  // 把備份併進現在的帳本：只補上沒有的帳，現在的帳和設定都不改。
+  // 同一天、同項目、同金額也算重複；同一天真的買兩次時，會照次數比對
+  function mergeBackup(state, b) {
+    const cats = structuredClone(state.cats), events = [...state.events], put = [], have = new Set(state.txs.map(t => t.id)), theirs = new Set(b.txs.map(t => t.id));
+    const same = (x, y) => key(x.name) === key(y.name);
+    // 對應到現在的分類：先看代號、再看名字；add 為真時才把缺的分類補上
+    const ref = (r, add) => {
+      const from = b.cats.find(c => c.id === r.cat), s = r.sub && from.subs.find(x => x.id === r.sub);
+      const host = s && cats.find(c => c.type === from.type && c.subs.some(x => x.id === s.id));
+      if (host) return { cat: host.id, sub: s.id };
+      let c = cats.find(x => x.id === from.id && x.type === from.type) || cats.find(x => x.type === from.type && same(x, from));
+      if (!c) { if (!add) return null; c = { ...structuredClone(from), subs: [] }; cats.splice(cats.findIndex(x => x.id === (from.type === 'income' ? 'income_other' : 'other')), 0, c); }
+      if (!s) return { cat: c.id, sub: null };
+      let t = c.subs.find(x => same(x, s));
+      if (!t) { if (!add) return null; t = structuredClone(s); c.subs.push(t); }
+      return { cat: c.id, sub: t.id };
+    };
+    const tag = id => {
+      const e = b.events.find(x => x.id === id), mine = events.find(x => x.id === id) || events.find(x => same(x, e));
+      if (!mine) events.push(e);
+      return (mine || e).id;
+    };
+    const mark = t => [t.date, t.type, t.amount, key(t.item)].join('|'), count = new Map();
+    for (const t of state.txs) if (!theirs.has(t.id)) count.set(mark(t), (count.get(mark(t)) || 0) + 1);
+    let dup = 0, sample = 0;
+    for (const t of b.txs) {
+      if (have.has(t.id)) { dup++; continue; }
+      if (/^s\d+$/.test(t.id)) { sample++; continue; } // 試用版「填入範例資料」的假帳
+      const n = count.get(mark(t)) || 0;
+      if (n) { count.set(mark(t), n - 1); dup++; continue; }
+      put.push({ ...t, ...ref(t, true), ...(t.ev ? { ev: tag(t.ev) } : {}) });
+    }
+    const rules = { ...state.rules };
+    for (const [k, r] of Object.entries(b.rules)) if (!rules[k]) { const x = ref(r, false); if (x) rules[k] = x; }
+    return { put, dup, sample, kv: { cats, rules, events } };
+  }
+
+  const api = { COLORS, ACCENTS, defaultCats, withLook, parse, parseMany, classify, summarize, toCSV, mergeSub, moveSub, deleteCat, fixRef, readBackup, mergeBackup, allowance, suggestQuick, takeTag, makeBackup, cleanPrefs,
     shiftPeriod, periodOf, periodRange, periodDays, daily, trend, compare, filterTxs, groupByDay, dueDate, firstDue, dueRecurring, ymd, key, norm };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Logic = api;
 })(typeof self !== 'undefined' ? self : this);

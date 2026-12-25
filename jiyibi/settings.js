@@ -12,6 +12,7 @@ function settingsPage() {
         row({ lead: lead('🎯', 'red'), label: '預算', value: S.budget ? money(S.budget) : n ? `${n} 個分類` : '未設定', run: () => push(budgetPage) }),
         row({ lead: lead('🔁', 'blue'), label: '固定收支', value: on ? `${on} 筆` : '', run: () => push(recurringPage) }),
         row({ lead: lead('⚡️', 'yellow'), label: '快捷按鈕', value: `${S.quick.length} 個`, run: () => push(quickPage) }),
+        row({ lead: lead('🎫', 'violet'), label: '活動', value: S.events.length ? `${S.events.length} 個` : '', run: () => push(eventsPage) }),
         row({ lead: lead('📅', 'magenta'), label: '每月起算日', value: `${S.startDay} 號`, run: () => push(startDayPage) }))),
       section('個人化', group(
         row({ lead: lead('🎨', 'violet'), label: '外觀', value: { auto: '跟著手機', light: '淺色', dark: '深色' }[S.theme.mode], run: () => push(themePage) }),
@@ -23,7 +24,7 @@ function settingsPage() {
       note('帳目只存在這支手機。刪除 App 或清除瀏覽器資料後，只能靠備份檔救回來。')),
       PREVIEW && section('試用', group(row({ label: '填入範例資料', cls: 'link', arrow: false, run: fillSample })), note('放入三個月的假帳，方便看統計的樣子。會取代試用版裡現有的帳。')),
       group(row({ label: '清除所有資料', cls: 'center danger', arrow: false, run: wipe })),
-      h('p', { className: 'note mid' }, `記一筆 2.0${PREVIEW ? ' 試用版' : ''}　共 ${S.txs.length} 筆帳`),
+      h('p', { className: 'note mid' }, `記一筆 2.1${PREVIEW ? ' 試用版' : ''}　共 ${S.txs.length} 筆帳`),
     ] };
   });
   page.name = '設定';
@@ -44,7 +45,7 @@ function budgetPage() {
     B ? [bar(used(c && c.id) / B, c && c.color, used(c && c.id) > B), h('small', {}, `已用 ${money(used(c && c.id))}（${pct(used(c && c.id), B)}）`)] : ''), h('span', { className: 'arrow' }, icon('right', 16)));
   const sum = Object.values(S.catBudgets).reduce((a, b) => a + b, 0);
   return { title: '預算', body: [group(line(null, S.budget, () => askMoney('每月總預算', S.budget, async n => { await commit({ kv: { budget: n } }); refresh(); }))),
-    note('用到 80% 和超過時，記帳頁會提醒你。'),
+    note('用到 80% 和超過時，記帳頁會提醒你。「今天還能花」是剩下的預算，先扣掉這個月還沒扣款的固定支出，再平均分給剩下的每一天。'),
     section('各分類預算', group(S.cats.filter(c => c.type === 'expense').map(c => line(c, S.catBudgets[c.id], () => askMoney(`${c.name}預算`, S.catBudgets[c.id], async n => {
       const { [c.id]: _, ...rest } = S.catBudgets; await commit({ kv: { catBudgets: n ? { ...rest, [c.id]: n } : rest } }); refresh();
     }))))),
@@ -105,11 +106,13 @@ function quickPage() {
     if (S.quick.some((q, j) => q === v && j !== i)) throw oops('已經有這個按鈕了');
     await commit({ kv: { quick: i == null ? [...S.quick, v] : S.quick.map((q, j) => j === i ? v : q) } }); refresh();
   }, { placeholder: '例如 捷運 25', maxLength: 40 });
+  const often = S.quick.length < 12 ? L.suggestQuick(S.txs, S.quick, S.noQuick, today()).slice(0, 5) : [];
   return { title: '快捷按鈕', actions: S.quick.length < 12 && h('button', { className: 'round', 'aria-label': '新增快捷按鈕', onclick: () => edit() }, icon('plus', 22)), body: [
     note('顯示在記帳輸入框上方。寫上金額（捷運 25）點一下就直接記；沒寫金額（午餐）會先填好，等你打金額。'),
     S.quick.length ? sortable(S.quick.map((q, i) => ({ id: q, el: swipe(h('button', { className: 'row', onclick: () => edit(i) }, h('span', { className: 'name' }, q), h('span', { className: 'val' }, isDirect(q) ? '直接記' : '先填好')), () => saveKv({ quick: S.quick.filter(x => x !== q) })) })), o => saveKv({ quick: o }))
       : h('div', { className: 'empty' }, h('p', {}, '還沒有快捷按鈕')),
-    S.quick.length ? note('左滑刪除，按住右邊的橫線拖曳可以換順序。') : ''] };
+    S.quick.length ? note('左滑刪除，按住右邊的橫線拖曳可以換順序。') : '',
+    often.length && section('你常記的', group(often.map(x => row({ label: x.text, sub: `最近記了 ${x.n} 次`, value: h('span', { className: 'link' }, '加入'), arrow: false, run: () => saveKv({ quick: [...S.quick, x.text] }, `已加入「${x.text}」`) }))))] };
 }
 
 function startDayPage() {
@@ -225,17 +228,28 @@ async function backup() {
   // 用 .txt 結尾，因為手機分享選單通常不接受 .json
   if (await saveFile(`記一筆備份-${today()}.txt`, L.makeBackup(S), 'text/plain')) saveKv({ lastBackup: Date.now() }, '備份檔已匯出，請確認有存好');
 }
-const exportCSV = () => saveFile(`記一筆-${today()}.csv`, L.toCSV(S.txs, S.cats), 'text/csv');
+const exportCSV = () => saveFile(`記一筆-${today()}.csv`, L.toCSV(S.txs, S.cats, S.events), 'text/csv');
 const replaceAll = async (b, extra) => {
   const { txs, ...kv } = b;
   await commit({ all: txs, kv: { ...kv, ...extra } });
   resetStats(); applyTheme(); await runRecurring(); loadFeed(); refresh(true);
 };
+async function mergeIn(b) {
+  const m = L.mergeBackup(S, b), old = { cats: S.cats, rules: S.rules, events: S.events };
+  if (!m.put.length) { toast('沒有需要補上的帳'); return; }
+  await commit({ put: m.put, kv: m.kv }); loadFeed(); refresh(true);
+  toast(`已補上 ${m.put.length} 筆`, { label: '復原', run: () => commit({ del: m.put.map(t => t.id), kv: old }).then(() => { loadFeed(); refresh(true); }, failed) });
+}
 function restore() {
   const input = h('input', { type: 'file', accept: '.txt,.json,text/plain,application/json', hidden: true, onchange: async () => {
     const f = input.files[0]; input.remove(); if (!f) return;
     let b; try { b = L.readBackup(await f.text()); } catch (e) { toast(e.message); return; }
-    alertBox('從備份還原？', `備份裡有 ${b.txs.length} 筆帳，會取代現在的 ${S.txs.length} 筆和所有設定，不能復原。`, [{ label: '還原', danger: S.txs.length > 0, run: async () => { await replaceAll(b, { since: Date.now() }); toast(`已還原 ${b.txs.length} 筆`); } }]);
+    const all = async () => { await replaceAll(b, { since: Date.now() }); toast(`已還原 ${b.txs.length} 筆`); };
+    if (!S.txs.length) { alertBox('從備份還原？', `備份裡有 ${b.txs.length} 筆帳，設定也會一起還原。`, [{ label: '還原', run: all }]); return; }
+    const m = L.mergeBackup(S, b), skip = [m.dup && `${m.dup} 筆重複`, m.sample && `${m.sample} 筆範例`].filter(Boolean).join('、');
+    alertBox('要怎麼還原？', `合併：補上 ${m.put.length} 筆${skip ? `，跳過 ${skip}` : ''}。現在的帳和設定都不變。\n\n取代：刪掉現在的 ${S.txs.length} 筆，換成備份的 ${b.txs.length} 筆和設定。`, [
+      { label: '取代', danger: true, run: () => { alertBox('確定要取代？', `現在的 ${S.txs.length} 筆帳會被刪掉，不能復原。`, [{ label: '取代', danger: true, run: all }]); } },
+      { label: '合併', run: () => mergeIn(b) }]);
   } });
   document.body.append(input); input.click();
 }

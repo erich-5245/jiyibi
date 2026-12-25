@@ -19,31 +19,50 @@ function mergePending(p, text) {
   return { p, raw: text };
 }
 async function submitEntry(text) {
-  const now = new Date(), first = L.parse(text, now);
+  const now = new Date(), { text: words, tag } = L.takeTag(text), first = L.parse(words, now);
   if (first.badDate) { feed.push({ me: text }); say('這個日期不存在，請再輸入一次，例如「12/20 午餐 120」。'); return; }
-  const many = L.parseMany(text, now);
-  if (many.length > 1) return record(many.map(p => ({ p, raw: `${p.item} ${p.plus ? '+' : ''}${p.amount}` })), text, now);
-  const { p, raw } = mergePending(first, text);
+  const many = L.parseMany(words, now);
+  if (many.length > 1) return record(many.map(p => ({ p, raw: `${p.item} ${p.plus ? '+' : ''}${p.amount}` })), text, now, tag);
+  const { p, raw } = mergePending(first, words), name = tag || pending && pending.tag || '';
   if (p.amount == null || !p.item) {
     feed.push({ me: text });
     if (p.amount == null && !p.item) { say('可以這樣記：「午餐 120」。'); pending = null; return; }
     say(p.amount == null ? `「${p.item}」多少錢？` : `${money(p.amount)} 是花在什麼？`);
-    pending = { ...p, raw: text };
+    pending = { ...p, raw: words, tag: name };
     return;
   }
-  return record([{ p, raw }], text, now);
+  return record([{ p, raw }], text, now, name);
 }
-async function record(list, text, now) {
-  const at = Date.now(), first = !S.txs.length;
-  const txs = list.map(({ p, raw }, i) => ({ id: newId(), date: p.date, item: p.item, amount: p.amount, ...L.classify(p.item, { plus: p.plus, minus: p.minus, date: p.date, now, cats: S.cats, rules: S.rules }), created: at + i, raw }));
+async function record(list, text, now, tag = '') {
+  const at = Date.now(), first = !S.txs.length, kv = S.since ? {} : { since: at };
+  // 有寫 #活動 就用它（沒有就新建），沒寫就用「進行中」的活動
+  let ev = tag ? S.events.find(e => L.key(e.name) === L.key(tag)) : null;
+  if (tag && !ev) kv.events = [...S.events, ev = { id: newId(), name: tag }];
+  const tagOf = type => ev ? { ev: ev.id } : S.evOn && type === 'expense' ? { ev: S.evOn } : {};
+  const txs = list.map(({ p, raw }, i) => ({ id: newId(), date: p.date, item: p.item, amount: p.amount, ...L.classify(p.item, { plus: p.plus, minus: p.minus, date: p.date, now, cats: S.cats, rules: S.rules }), created: at + i, raw })).map(t => ({ ...t, ...tagOf(t.type) }));
   const cur = inRange(nowPeriod()), spent = id => sumOf(x => x.type === 'expense' && cur(x) && (!id || x.cat === id));
   const ids = ['', ...new Set(txs.filter(t => t.type === 'expense').map(t => t.cat))], before = ids.map(spent);
-  await commit({ put: txs, kv: S.since ? {} : { since: at } });
+  await commit({ put: txs, kv });
   if (first && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   pending = null;
   txs.forEach((t, i) => feed.push({ me: i ? '' : text, id: t.id, fresh: true }));
   ids.forEach((id, i) => budgetAlert(id ? `「${catById(id).name}」` : '本月', id ? S.catBudgets[id] : S.budget, before[i], spent(id)));
+  suggest(txs);
   return txs;
+}
+// 剛記的這筆如果是常記的，問要不要放到快捷按鈕（同一個只問一次）
+const asked = new Set();
+function suggest(txs) {
+  if (S.quick.length >= 12) return;
+  const mine = txs.flatMap(t => [`${t.item} ${t.amount}`, t.item]).map(L.key);
+  const x = L.suggestQuick(S.txs, S.quick, S.noQuick, today()).find(q => mine.includes(L.key(q.text)) && !asked.has(q.text));
+  if (x) { asked.add(x.text); feed.push({ ask: x.text, n: x.n }); }
+}
+function askCard(m) {
+  const done = (kv, msg) => commit({ kv }).then(() => { delete m.ask; m.bot = msg; refresh(); }, failed), q = m.ask;
+  return h('div', { className: 'bot' }, h('p', {}, `最近記了 ${m.n} 次「${q}」，要放到快捷按鈕嗎？${isDirect(q) ? '之後點一下就記好。' : ''}`), h('div', { className: 'ask-btns' },
+    h('button', { className: 'chip add', onclick: () => done(S.quick.includes(q) || S.quick.length >= 12 ? {} : { quick: [...S.quick, q] }, `「${q}」已放到快捷按鈕。`) }, '加入'),
+    h('button', { className: 'chip', onclick: () => done({ noQuick: [...S.noQuick, q].slice(-50) }, `好，不再建議「${q}」。`) }, '不用')));
 }
 function budgetAlert(who, B, before, after) {
   if (!B) return;
@@ -56,6 +75,7 @@ function replyCard(m) {
   if (!t) return m.undo && h('div', { className: 'bot gone' }, '這筆已刪除', h('button', { className: 'txt', onclick: () => undoDelete(m) }, '復原'));
   const c = catById(t.cat), s = subName(c, t.sub), more = [];
   if (t.date !== L.ymd(new Date(t.created))) more.push(dayLabel(t.date));
+  if (evName(t)) more.push(evName(t));
   if (m.fresh) {
     const k = L.periodOf(t.date, S.startDay), f = inRange(k), who = k === nowPeriod() ? '本月' : periodLabel(k), mine = x => f(x) && x.cat === t.cat;
     if (t.sub) more.push(`${who}${s} ${money(sumOf(x => mine(x) && x.sub === t.sub))}`);
@@ -88,21 +108,23 @@ function chatPage() {
   function fillHint() {
     const text = input.value.trim(); send.classList.toggle('ready', !!text);
     if (!text) { hint.classList.remove('on'); return; }
-    const many = L.parseMany(text);
-    if (many.length > 1) { hint.classList.add('on'); hint.replaceChildren(h('span', {}, `${many.length} 筆：` + many.map(p => `${p.item} ${money(p.amount)}`).join('、'))); return; }
-    const { p } = mergePending(L.parse(text), text), ok = p.item && !p.badDate;
+    const { text: words, tag } = L.takeTag(text), many = L.parseMany(words);
+    if (many.length > 1) { hint.classList.add('on'); hint.replaceChildren(h('span', {}, `${many.length} 筆：` + many.map(p => `${p.item} ${money(p.amount)}`).join('、') + (tag ? ` · #${tag}` : ''))); return; }
+    const { p } = mergePending(L.parse(words), words), ok = p.item && !p.badDate;
     hint.classList.toggle('on', !!ok);
     if (!ok) return;
     const c = L.classify(p.item, { plus: p.plus, minus: p.minus, date: p.date, cats: S.cats, rules: S.rules });
-    hint.replaceChildren(catIcon(catById(c.cat), 'tiny'), h('span', {}, [pathOf(c), p.amount != null && money(p.amount), p.dateGiven && dayLabel(p.date)].filter(Boolean).join(' · ')));
+    hint.replaceChildren(catIcon(catById(c.cat), 'tiny'), h('span', {}, [pathOf(c), p.amount != null && money(p.amount), p.dateGiven && dayLabel(p.date), tag && '#' + tag].filter(Boolean).join(' · ')));
   }
   const page = { name: '記帳', input, el: h('section', { className: 'page chat' }, head, box, h('div', { className: 'dock' }, hint, quick, form)) };
   page.toEnd = () => { box.scrollTop = box.scrollHeight; };
   page.refresh = end => {
     const k = nowPeriod(), f = inRange(k), spent = sumOf(t => t.type === 'expense' && f(t)), B = S.budget;
+    const A = B ? L.allowance(S.txs, B, S.startDay, today(), S.recurring) : null, over = B && spent > B, bad = over || A && A.left < 0;
     head.replaceChildren(h('div', { className: 'head-row' }, h('div', {}, h('span', { className: 'dim' }, '本月支出 ' + periodNote(k)), h('strong', { className: 'big' }, money(spent))),
-      h('div', { className: 'head-side' }, h('span', { className: 'dim' }, B ? (spent > B ? '超過預算' : '預算剩') : '今天'),
-        h('strong', { className: B && spent > B ? 'danger' : '' }, money(B ? Math.abs(B - spent) : sumOf(t => t.type === 'expense' && t.date === today()))))), B ? bar(spent / B, null, spent > B) : '');
+      h('div', { className: 'head-side' }, h('span', { className: 'dim' }, !B ? '今天' : over ? '超過預算' : bad ? '今天多花了' : '今天還能花'),
+        h('strong', { className: bad ? 'danger' : '' }, money(!B ? sumOf(t => t.type === 'expense' && t.date === today()) : over ? spent - B : Math.abs(A.left))))),
+      ...(B ? [bar(spent / B, null, over), h('div', { className: 'dim split under-bar' }, h('span', {}, over ? `預算 ${money(B)}` : `預算剩 ${money(B - spent)}，還有 ${A.daysLeft} 天`), A.reserved ? h('span', {}, `待扣固定支出 ${money(A.reserved)}`) : '')] : []));
     const top = box.scrollTop, kids = [], basis = S.lastBackup || S.since;
     if (S.txs.length && basis && Date.now() - basis > 30 * 864e5) kids.push(h('div', { className: 'banner' }, h('span', {}, '超過 30 天沒備份了'), h('button', { className: 'txt bold', onclick: backup }, '立即備份')));
     if (navigator.standalone === false && !S.txs.length) kids.push(h('div', { className: 'banner' }, h('span', {}, '先按 Safari 的「分享 → 加入主畫面」，再從主畫面打開來記，帳才不會被 Safari 清掉。')));
@@ -114,7 +136,7 @@ function chatPage() {
       const t = m.id && (S.txs.find(x => x.id === m.id) || m.undo), d = t ? dayLabel(L.ymd(new Date(t.created)), true) : day;
       if (d !== day) kids.push(h('div', { className: 'day' }, day = d));
       if (m.me) kids.push(h('div', { className: 'me' }, m.me));
-      kids.push(m.id ? replyCard(m) : m.bot ? h('div', { className: 'bot' }, m.bot) : null);
+      kids.push(m.ask ? askCard(m) : m.id ? replyCard(m) : m.bot ? h('div', { className: 'bot' }, m.bot) : null);
     }
     box.replaceChildren(...kids.filter(Boolean));
     if (end === true) page.toEnd(); else box.scrollTop = top;
@@ -145,7 +167,7 @@ function listPage() {
     const c = find.cat && S.cats.find(x => x.id === find.cat); if (!c) find.cat = '';
     chips.replaceChildren(...[['', '全部'], ['expense', '支出'], ['income', '收入']].map(([v, n]) => h('button', { className: 'chip', 'aria-pressed': String(find.type === v && !find.cat), onclick: () => { find.type = v; find.cat = ''; limit = 60; draw(); } }, n)),
       ...S.cats.filter(x => !find.type || x.type === find.type).map(x => h('button', { className: 'chip', 'aria-pressed': String(find.cat === x.id), onclick: () => { find.cat = find.cat === x.id ? '' : x.id; limit = 60; draw(); } }, x.icon + ' ' + x.name)));
-    const txs = L.filterTxs(S.txs, S.cats, find), on = find.q || find.type || find.cat;
+    const txs = L.filterTxs(S.txs, S.cats, find, S.events), on = find.q || find.type || find.cat;
     const sum = type => txs.reduce((n, t) => t.type === type ? n + t.amount : n, 0);
     results.replaceChildren(...[on && txs.length ? note(`共 ${txs.length} 筆　支出 ${money(sum('expense'))}　收入 ${money(sum('income'))}`) : '', listBody(txs, limit, () => { limit += 120; draw(); })].flat(3));
   };
@@ -218,6 +240,7 @@ function statsPage() {
       months.some(m => m.total) && [h('h3', { className: 'sec' }, '最近 6 個月'), h('div', { className: 'group pad' },
         bars(months, { on: k, label: `最近 6 個月${word}`, pick: p => { view.period = p; view.day = ''; page.refresh(); page.scroller.scrollTop = 0; }, tick: d => +d.key.slice(5) + '月' }),
         h('div', { className: 'under-bars' }, months.map(m => h('span', {}, m.total ? short(m.total) : '–'))))],
+      exp && eventSection(inRange(k)),
     ].flat(3).filter(Boolean);
   };
   let panes, seg;
