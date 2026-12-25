@@ -21,6 +21,7 @@ function markTab() {
 }
 
 // ---------- 左右滑動切換 ----------
+// 可以左滑刪除的帳目列不參與，免得要刪帳卻換了頁。
 // 在每個分頁的最上層左右滑：統計先切「支出／收入」，切完再換到隔壁分頁
 let finishSlide = () => {};
 // 兩塊畫面跟著手指並排移動；放手後補完或彈回
@@ -45,15 +46,15 @@ function runSlide(s, ok) {
   finishSlide = () => { clearTimeout(timer); finishSlide = () => {}; done(); };
 }
 function pager(main) {
-  let id = null, x0 = 0, y0 = 0, s = null, dir = 0, moved = 0, lastX = 0, lastT = 0, speed = 0, row = null;
+  let id = null, x0 = 0, y0 = 0, s = null, dir = 0, moved = 0, lastX = 0, lastT = 0, speed = 0;
   main.addEventListener('pointerdown', e => {
     if (!e.isPrimary || e.button) return;
     moved = 0; id = null;
     if (s) { runSlide(s, false); s = null; } // 上一次滑動沒有正常結束
     finishSlide();
     const t = e.target, chips = t.closest('.chips');
-    if (stacks[tab].length > 1 || document.body.matches('.typing, .kb') || t.closest('input, .sort') || chips && chips.scrollWidth > chips.clientWidth) return;
-    id = e.pointerId; x0 = lastX = e.clientX; y0 = e.clientY; lastT = e.timeStamp; speed = 0; s = null; row = t.closest('.swipe');
+    if (stacks[tab].length > 1 || document.body.matches('.typing, .kb') || t.closest('input, .sort, .swipe') || chips && chips.scrollWidth > chips.clientWidth) return;
+    id = e.pointerId; x0 = lastX = e.clientX; y0 = e.clientY; lastT = e.timeStamp; speed = 0; s = null;
   });
   main.addEventListener('pointermove', e => {
     if (e.pointerId !== id) return;
@@ -61,14 +62,11 @@ function pager(main) {
     if (e.timeStamp > lastT) { speed = (e.clientX - lastX) / (e.timeStamp - lastT); lastX = e.clientX; lastT = e.timeStamp; }
     if (!s) {
       if (dy > 10 && dy > Math.abs(dx)) { id = null; return; }
-      // 一列帳往左滑，前面一小段是露出「刪除」，再往左才換分頁
-      const need = row && (dx < 0 || row.classList.contains('open')) ? 130 : 10;
-      if (Math.abs(dx) < need || Math.abs(dx) < dy * 1.2) return;
+      if (Math.abs(dx) < 10 || Math.abs(dx) < dy * 1.2) return;
       dir = dx < 0 ? 1 : -1;
       s = slideFor(dir);
       if (!s) { id = null; return; }
-      if (row) rowDrag();
-      s.near = need > 10; x0 = e.clientX; main.setPointerCapture(id);
+      x0 = e.clientX; main.setPointerCapture(id);
     }
     s.put(dir > 0 ? Math.max(-s.w, Math.min(0, e.clientX - x0)) : Math.min(s.w, Math.max(0, e.clientX - x0)));
   });
@@ -77,7 +75,7 @@ function pager(main) {
     if (!s) return;
     moved = Date.now();
     const go = (x0 - e.clientX) * dir, v = -speed * dir;
-    runSlide(s, e.type === 'pointerup' && v > -.2 && (go > s.w * (s.near ? .1 : .3) || v > .35 && go > 8)); s = null;
+    runSlide(s, e.type === 'pointerup' && v > -.2 && (go > s.w * .3 || v > .35 && go > 8)); s = null;
   };
   main.addEventListener('pointerup', end); main.addEventListener('pointercancel', end);
   // 滑動後放手，不要變成點到手指下的東西

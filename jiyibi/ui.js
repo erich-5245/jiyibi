@@ -140,16 +140,15 @@ function segmented(options, value, change, label) {
 const field = (label, input) => h('label', { className: 'row field' }, h('span', {}, label), input);
 const bar = (x, color, over) => h('div', { className: 'bar' + (over ? ' over' : ''), 'data-c': color || null, 'aria-hidden': 'true' }, h('i', { style: { width: Math.min(100, Math.max(0, x * 100)) + '%' } }));
 
-// 左滑露出刪除。滑更遠會換成切換分頁（見 pager），所以一定要點「刪除」才會刪
-let openSwipe = null, rowDrag = null;
+// 左滑露出刪除。一定要點「刪除」才會刪
+let openSwipe = null;
 function swipe(front, onDelete) {
   const del = h('button', { className: 'swipe-del', tabIndex: -1, 'aria-hidden': 'true', onclick: () => onDelete() }, '刪除');
   const box = h('div', { className: 'swipe' }, del, front);
   let x0, y0, base = 0, dx = 0, drag = false, id = null;
   const set = (v, anim) => { front.style.transition = anim ? '' : 'none'; front.style.transform = v ? `translateX(${v}px)` : ''; del.style.width = Math.max(80, -v) + 'px'; box.classList.toggle('open', !!v); };
   const shut = () => { base = 0; set(0, true); if (openSwipe === shut) openSwipe = null; };
-  const cancel = () => { id = null; drag = false; shut(); };
-  front.addEventListener('pointerdown', e => { if (e.button) return; rowDrag = cancel; if (openSwipe && openSwipe !== shut) openSwipe(); id = e.pointerId; x0 = e.clientX; y0 = e.clientY; dx = 0; drag = false; });
+  front.addEventListener('pointerdown', e => { if (e.button) return; if (openSwipe && openSwipe !== shut) openSwipe(); id = e.pointerId; x0 = e.clientX; y0 = e.clientY; dx = 0; drag = false; });
   front.addEventListener('pointermove', e => {
     if (e.pointerId !== id) return;
     const x = e.clientX - x0, y = e.clientY - y0;
