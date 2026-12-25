@@ -35,6 +35,6 @@
     if (url) location.href = url; else download();
   });
   alt.addEventListener('click', download);
-  box.append(group, go, el('p', 'note cal-tip', '按下後選「加入全部」。扣款前一天早上 9 點會提醒你。加完就可以關掉這一頁。'),
+  box.append(group, go, el('p', 'note cal-tip', '按下後，在跳出的畫面再按一次加入。扣款前一天早上 9 點會提醒你。加完就可以關掉這一頁。'),
     alt, el('p', 'note cal-tip', '下載後，點網址列左邊的圖示，選「下載項目」，再點 jiyibi.ics 打開。'));
 })();
