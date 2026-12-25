@@ -4,8 +4,9 @@
 帳目只存在使用者自己的裝置，不會上傳。
 
 網址：https://erich-5245.github.io/jiyibi/
+試用版：https://erich-5245.github.io/jiyibi/preview/（`feature/v2-ios` 分支，帳本和正式版分開）
 
 - `jiyibi/`：App 本體，推到 `main` 會自動測試並上線
 - `tests/`：`node --test tests/logic.test.js`
 
-改了 App 的檔案時，把 `jiyibi/sw.js` 的 `CACHE` 版本號加一，手機才會更新。
+改了 App 的檔案時，把 `jiyibi/sw.js` 的 `VERSION` 加一，手機才會更新。

@@ -17,10 +17,23 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - run: node --test tests/logic.test.js
+        with:
+          path: main
+      # 試用版：feature/v2-ios 分支放到 /preview/
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/v2-ios
+          path: next
+      - run: node --test main/tests/logic.test.js && node --test next/tests/logic.test.js
+      - run: cp -r main/jiyibi site && cp -r next/jiyibi site/preview
+      # 主畫面圖示名稱標明試用，才不會和正式版搞混
+      - run: |
+          sed -i 's/"name": "記一筆"/"name": "記一筆試用"/; s/"short_name": "記一筆"/"short_name": "記一筆試用"/' site/preview/manifest.webmanifest
+          sed -i 's/title" content="記一筆"/title" content="記一筆試用"/; s/<title>記一筆/<title>記一筆試用/' site/preview/index.html
+          grep -q 記一筆試用 site/preview/manifest.webmanifest && grep -q 記一筆試用 site/preview/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: jiyibi
+          path: site
       - id: deploy
         uses: actions/deploy-pages@v4
