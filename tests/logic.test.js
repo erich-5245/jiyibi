@@ -203,3 +203,46 @@ test('備份帶著活動；合併只補缺的帳', () => {
   const again = L.mergeBackup({ ...mine, ...m.kv, txs: [...mine.txs, ...m.put] }, b); assert.equal(again.put.length, 0);
   assert.equal(L.readBackup(L.makeBackup({ ...mine, ...m.kv, txs: [...mine.txs, ...m.put] })).txs.length, 5);
 });
+
+// ---------- 2.2 訂閱 ----------
+const P = (id, o = {}) => ({ id, item: id, amount: 100, type: 'expense', cat: 'fun', sub: 'subscription', day: 5, next: '2027-01', on: true, plan: true, ...o });
+test('年繳：一年記一次、2/29 落在月底', () => {
+  const a = L.dueRecurring([P('y', { year: true, day: 29, next: '2026-02' })], '2028-03-01');
+  assert.deepEqual(a.txs.map(t => t.date), ['2026-02-28', '2027-02-28', '2028-02-29']); assert.equal(a.recurring[0].next, '2029-02');
+  assert.equal(L.nextDue({ day: 20, year: true, mon: 12 }, '2026-12-25'), '2027-12'); assert.equal(L.nextDue({ day: 25, year: true, mon: '12' }, '2026-12-25'), '2026-12');
+  assert.equal(L.nextDue({ day: 5, year: true, mon: 3 }, '2026-12-25'), '2027-03'); assert.equal(L.nextDue({ day: 5 }, '2026-12-25'), '2027-01');
+  assert.equal(L.allowance([], 3100, 1, '2026-12-01', [P('y', { year: true, next: '2026-12' }), P('z', { year: true, next: '2027-12' })]).reserved, 100);
+});
+test('外幣先記估計金額；試用中不記帳', () => {
+  const a = L.dueRecurring([P('c', { cur: 'USD', price: 20, amount: 650, next: '2026-12' }), P('t', { next: '2026-12', alert: 'trial', alertOn: '2026-12-05' })], '2026-12-25');
+  assert.equal(a.txs.length, 1); assert.deepEqual([a.txs[0].amount, a.txs[0].note, a.txs[0].est], [650, 'US$20', true]);
+  assert.deepEqual(['20', '9.99', '1,200', '0', '-1', '9.999', 'x', ''].map(L.toPrice), [20, 9.99, 1200, null, null, null, null, null]);
+});
+test('訂閱總額、月曆、提醒', () => {
+  const ps = [P('a'), P('b', { year: true, amount: 1200, next: '2027-03' }), P('c', { on: false }), P('d', { day: 31, next: '2026-12' })];
+  assert.deepEqual(L.planTotals(ps), { year: 3600, month: 300 });
+  const txs = [{ id: 'r-a-2026-12', rec: 'a', date: '2026-12-05', amount: 99 }, { id: 'r-c-2026-12', rec: 'c', date: '2026-12-06', amount: 7 }, { id: 'q', rec: 'gone', date: '2026-12-06', amount: 7 }];
+  const f = m => L.planMonth(ps, txs, m).map(x => [x.date, x.plan.id, x.amount, !!x.tx]);
+  assert.deepEqual(f('2026-12'), [['2026-12-05', 'a', 99, true], ['2026-12-06', 'c', 7, true], ['2026-12-31', 'd', 100, false]]);
+  assert.deepEqual(f('2027-02'), [['2027-02-05', 'a', 100, false], ['2027-02-28', 'd', 100, false]]);
+  assert.deepEqual(f('2028-03').map(x => x[1]), ['b', 'a', 'd']); assert.deepEqual(f('2026-11'), []);
+  const al = [P('x', { alert: 'trial', alertOn: '2026-12-28' }), P('y', { alert: 'cancel', alertOn: '2026-12-29' }), P('z', { alert: 'cancel', alertOn: '2026-12-01' }), P('w', { alert: 'trial', alertOn: '2026-12-25', on: false })];
+  assert.deepEqual(L.planAlerts(al, '2026-12-25').map(r => r.id), ['z', 'x']);
+});
+test('行事曆檔', () => {
+  const ics = L.toICS([P('a', { item: 'A, B; C\\', cur: 'USD', price: 9.99 }), P('b', { day: 30 }), P('c', { day: 31, year: true, next: '2027-02' }), P('d', { on: false }), P('e', { item: '很長'.repeat(30), alert: 'trial', alertOn: '2026-12-31' })], new Date(Date.UTC(2026, 11, 25, 1, 2, 3)));
+  assert.ok(ics.split('\r\n').every(l => Buffer.byteLength(l) <= 75)); assert.ok(!/[^\r]\n/.test(ics));
+  const u = ics.replace(/\r\n /g, '');
+  assert.equal(u.match(/BEGIN:VEVENT/g).length, 5); assert.equal(u.match(/TRIGGER:-PT15H/g).length, 5); assert.match(u, /DTSTAMP:20261225T010203Z/);
+  assert.match(u, /SUMMARY:A\\, B\\; C\\\\ 扣款 US\$9\.99/); assert.match(u, /DTSTART;VALUE=DATE:20270105\r\nDTEND;VALUE=DATE:20270106\r\nRRULE:FREQ=MONTHLY;BYMONTHDAY=5\r\n/);
+  assert.match(u, /FREQ=MONTHLY;BYMONTHDAY=28,29,30;BYSETPOS=-1/); assert.match(u, /DTSTART;VALUE=DATE:20270228\r\nDTEND;VALUE=DATE:20270301\r\nRRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1/);
+  assert.match(u, /DTSTART;VALUE=DATE:20261231\r\nDTEND;VALUE=DATE:20270101/);
+});
+test('舊的固定收支升級、訂閱備份還原', () => {
+  const old = P('n'); delete old.plan; const rent = { ...old, id: 'r', cat: 'home', sub: 'rent' };
+  assert.deepEqual(L.cleanPrefs({ recurring: [old, rent] }, cats).recurring.map(r => r.plan), [true, false]);
+  const full = P('f', { year: true, cur: 'USD', price: 9.99, alert: 'cancel', alertOn: '2026-12-31' }), st = { txs: [mk('1', '2026-12-01', 'x', 5, { rec: 'f', est: true })], cats, rules: {}, ...L.cleanPrefs({ recurring: [full] }, cats) };
+  const b = L.readBackup(L.makeBackup(st)); assert.deepEqual(b.recurring, [full]); assert.equal(b.txs[0].est, true);
+  const bad = L.cleanPrefs({ recurring: [P('g', { cur: 'XXX', price: 5, alert: 'trial', alertOn: '2026-02-30', year: 'x' })] }, cats).recurring[0];
+  assert.deepEqual([bad.cur, bad.alert, bad.year], [undefined, undefined, undefined]);
+});

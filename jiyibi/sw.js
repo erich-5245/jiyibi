@@ -1,9 +1,9 @@
 // 改了任何檔案就把版本號加一，手機才會抓到新版
-const VERSION = 'v10';
+const VERSION = 'v11';
 // 試用版在 /preview/，快取名稱分開，兩邊不會互相刪除
 const PREVIEW = new URL(self.registration.scope).pathname.endsWith('/preview/');
 const PREFIX = PREVIEW ? 'preview-jiyibi-' : 'jiyibi-', CACHE = PREFIX + VERSION;
-const FILES = ['./', 'index.html', 'style.css', 'logic.js', 'store.js', 'ui.js', 'editor.js', 'pages.js', 'settings.js', 'events.js', 'main.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+const FILES = ['./', 'index.html', 'style.css', 'logic.js', 'store.js', 'ui.js', 'editor.js', 'pages.js', 'settings.js', 'events.js', 'plans.js', 'calendar.html', 'calendar.js', 'main.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));

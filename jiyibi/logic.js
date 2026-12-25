@@ -324,7 +324,7 @@
     const mine = txs.filter(t => t.type === 'expense' && t.date >= days[0] && t.date <= end);
     const now = total(mine.filter(t => t.date === today)), other = total(mine) - now;
     let reserved = 0;
-    for (const r of recs) if (r.on && r.type === 'expense') for (let m = r.next; dueDate(m, r.day) <= end; m = shiftPeriod(m, 1)) if (dueDate(m, r.day) > today) reserved += r.amount;
+    for (const r of recs) if (r.on && r.type === 'expense') for (let m = r.next; dueDate(m, r.day) <= end; m = shiftPeriod(m, stepOf(r))) if (dueDate(m, r.day) > today) reserved += r.amount;
     const daysLeft = days.filter(d => d >= today).length, per = Math.max(0, Math.floor((budget - other - reserved) / daysLeft));
     return { per, left: per - now, daysLeft, reserved, rest: budget - other - now };
   }
@@ -356,14 +356,64 @@
   // next 是下一次要記的月份；31 號遇到小月就記在月底
   const dueDate = (month, day) => { const [y, m] = month.split('-').map(Number); return `${month}-${pad(Math.min(day, new Date(y, m, 0).getDate()))}`; };
   const firstDue = (day, today) => dueDate(today.slice(0, 7), day) >= today ? today.slice(0, 7) : shiftPeriod(today.slice(0, 7), 1);
+  const stepOf = r => r.year ? 12 : 1; // 年繳一次跳 12 個月
+  // from 當天或之後的第一次扣款是哪個月。mon 是年繳的月份
+  function nextDue({ day, year, mon }, from) {
+    if (!year) return firstDue(day, from);
+    const k = `${from.slice(0, 4)}-${pad(mon)}`;
+    return dueDate(k, day) >= from ? k : shiftPeriod(k, 12);
+  }
+  const daysTo = (a, b) => Math.round((parseDay(b) - parseDay(a)) / 864e5);
+
+  // ---------- 訂閱 ----------
+  // 外幣：代號、名稱、顯示的符號
+  const CURS = [['USD', '美元', 'US$'], ['JPY', '日圓', 'JP¥'], ['KRW', '韓元', '₩'], ['EUR', '歐元', '€'], ['GBP', '英鎊', '£'], ['HKD', '港幣', 'HK$']];
+  const curText = r => { const c = CURS.find(x => x[0] === r.cur); return c && r.price ? c[2] + r.price.toLocaleString('en-US') : ''; };
+  const toPrice = v => { const n = Number(norm(String(v)).replace(/[,\s]/g, '')); return n > 0 && n <= 99999999 && Math.abs(n * 100 - Math.round(n * 100)) < 1e-6 ? Math.round(n * 100) / 100 : null; };
+  // 每年和平均每月要花多少（暫停的不算）
+  function planTotals(plans) {
+    const year = plans.reduce((n, r) => r.on ? n + r.amount * (r.year ? 1 : 12) : n, 0);
+    return { year, month: Math.round(year / 12) };
+  }
+  // 某個月的扣款：已經記帳的用實際金額，還沒到的照設定推算
+  function planMonth(plans, txs, month) {
+    const by = new Map(plans.map(r => [r.id, r]));
+    const out = txs.filter(t => t.rec && by.has(t.rec) && t.date.startsWith(month)).map(t => ({ date: t.date, plan: by.get(t.rec), amount: t.amount, tx: t.id }));
+    for (const r of plans) if (r.on) for (let m = r.next; m <= month; m = shiftPeriod(m, stepOf(r))) if (m === month) out.push({ date: dueDate(m, r.day), plan: r, amount: r.amount });
+    return out.sort((a, b) => a.date.localeCompare(b.date) || b.amount - a.amount);
+  }
+  // 到期前 3 天開始提醒，直到使用者回答
+  const planAlerts = (recs, today) => recs.filter(r => r.on && r.alert && daysTo(today, r.alertOn) <= 3).sort((a, b) => a.alertOn.localeCompare(b.alertOn));
+
+  // 行事曆檔（iCalendar）。每筆訂閱是一個重複的整天行程，前一天早上 9 點提醒
+  function toICS(recs, stamp = new Date()) {
+    const esc = s => s.replace(/[\\;,]/g, m => '\\' + m).replace(/[\r\n]+/g, ' ');
+    const day = d => d.replace(/-/g, ''), after = d => { const x = parseDay(d); x.setDate(x.getDate() + 1); return day(ymd(x)); };
+    // 每行最多 75 個位元組，超過要折行；不能切在一個字中間
+    const fold = line => { let out = '', n = 0; for (const c of line) { const w = c.codePointAt(0) < 128 ? 1 : c.codePointAt(0) < 0x800 ? 2 : c.codePointAt(0) < 0x10000 ? 3 : 4; if (n + w > 73) { out += '\r\n '; n = 1; } out += c; n += w; } return out; };
+    const rule = r => {
+      // 29 到 31 號遇到小月要落在月底
+      const days = r.day < 29 ? `BYMONTHDAY=${r.day}` : r.day === 31 ? 'BYMONTHDAY=-1' : `BYMONTHDAY=${Array.from({ length: r.day - 27 }, (_, i) => 28 + i).join(',')};BYSETPOS=-1`;
+      return r.year ? `FREQ=YEARLY;BYMONTH=${+r.next.slice(5)};${days}` : `FREQ=MONTHLY;${days}`;
+    };
+    const at = stamp.toISOString().replace(/[-:]|\.\d+/g, '');
+    const event = (uid, date, title, more) => ['BEGIN:VEVENT', `UID:${uid}@jiyibi`, `DTSTAMP:${at}`, `DTSTART;VALUE=DATE:${day(date)}`, `DTEND;VALUE=DATE:${after(date)}`, ...more, `SUMMARY:${esc(title)}`, 'TRANSP:TRANSPARENT',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(title)}`, 'TRIGGER:-PT15H', 'END:VALARM', 'END:VEVENT'];
+    const lines = recs.filter(r => r.on).flatMap(r => [
+      ...event(r.id, dueDate(r.next, r.day), `${r.item} 扣款 ${curText(r) || '$' + r.amount.toLocaleString('en-US')}`, ['RRULE:' + rule(r)]),
+      ...(r.alert ? event(r.id + '-' + r.alert, r.alertOn, r.alert === 'trial' ? `${r.item} 試用到期` : `記得取消 ${r.item}`, []) : [])]);
+    return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//jiyibi//ZH', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', ...lines, 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
+  }
+
+  // 試用中的訂閱先不記帳，等使用者回答要不要繼續
   function dueRecurring(recs, today, created = Date.now()) {
     const txs = [];
     const recurring = recs.map(r => {
       let next = r.next;
-      while (r.on && dueDate(next, r.day) <= today) {
+      while (r.on && r.alert !== 'trial' && dueDate(next, r.day) <= today) {
         // 代號固定，就算重複執行也不會記兩次
-        txs.push({ id: `r-${r.id}-${next}`, date: dueDate(next, r.day), item: r.item, amount: r.amount, type: r.type, cat: r.cat, sub: r.sub, created: created + txs.length, raw: `${r.item} ${r.amount}`, rec: r.id });
-        next = shiftPeriod(next, 1);
+        txs.push({ id: `r-${r.id}-${next}`, date: dueDate(next, r.day), item: r.item, amount: r.amount, type: r.type, cat: r.cat, sub: r.sub, created: created + txs.length, raw: `${r.item} ${r.amount}`, rec: r.id, ...(r.cur ? { note: curText(r), est: true } : {}) });
+        next = shiftPeriod(next, stepOf(r));
       }
       return next === r.next ? r : { ...r, next };
     });
@@ -432,6 +482,7 @@
   // ---------- 設定值 ----------
   const ACCENTS = ['green', 'blue', 'indigo', 'purple', 'pink', 'orange', 'graphite'];
   const QUICK = ['早餐', '午餐', '晚餐', '飲料', '捷運'];
+  const isDate = s => { const d = typeof s === 'string' && s.match(/^(20\d\d)-(\d\d)-(\d\d)$/); return !!d && validDate(+d[1], +d[2], +d[3]); };
   const isMoney = n => Number.isInteger(n) && n > 0 && n <= 99999999;
   // 讀進來的設定不完整或不合理時，用預設值補上
   function cleanPrefs(p, cats) {
@@ -449,7 +500,11 @@
         const c = r && cats.find(x => x.id === r.cat);
         return c && typeof r.id === 'string' && r.id && typeof r.item === 'string' && r.item && isMoney(r.amount) && c.type === r.type &&
           (r.sub === null || c.subs.some(s => s.id === r.sub)) && Number.isInteger(r.day) && r.day >= 1 && r.day <= 31 && /^20\d{2}-(0[1-9]|1[0-2])$/.test(r.next);
-      }).map(r => ({ id: r.id, item: r.item, amount: r.amount, type: r.type, cat: r.cat, sub: r.sub, day: r.day, next: r.next, on: r.on !== false })),
+      }).map(r => ({ id: r.id, item: r.item, amount: r.amount, type: r.type, cat: r.cat, sub: r.sub, day: r.day, next: r.next, on: r.on !== false,
+        // 2.2 之前沒有 plan：放在「訂閱」小分類的就當成訂閱
+        plan: r.type === 'expense' && (r.plan === undefined ? r.sub === 'subscription' : r.plan === true), ...(r.year === true ? { year: true } : {}),
+        ...(CURS.some(c => c[0] === r.cur) && toPrice(r.price) ? { cur: r.cur, price: toPrice(r.price) } : {}),
+        ...(['trial', 'cancel'].includes(r.alert) && isDate(r.alertOn) ? { alert: r.alert, alertOn: r.alertOn } : {}) })),
     };
   }
 
@@ -483,7 +538,7 @@
         !Number.isFinite(t.created) || !['expense', 'income'].includes(t.type)) bad(`備份檔第 ${i + 1} 筆資料有損壞`);
       ids.add(t.id);
       return { id: t.id, date: t.date, item: t.item, amount: t.amount, type: t.type, ...fixRef(t, cats), created: t.created, raw: str(t.raw) ? t.raw : `${t.item} ${t.amount}`,
-        ...(str(t.note) ? { note: t.note } : {}), ...(str(t.rec) ? { rec: t.rec } : {}), ...(prefs.events.some(e => e.id === t.ev) ? { ev: t.ev } : {}) };
+        ...(str(t.note) ? { note: t.note } : {}), ...(str(t.rec) ? { rec: t.rec } : {}), ...(t.est === true ? { est: true } : {}), ...(prefs.events.some(e => e.id === t.ev) ? { ev: t.ev } : {}) };
     });
     const rules = Object.fromEntries(Object.entries(b.rules || {}).filter(([, r]) => r && ref(r)).map(([k, r]) => [k, { cat: r.cat, sub: r.sub }]));
     return { txs, cats, rules, ...prefs };
@@ -527,6 +582,6 @@
   }
 
   const api = { COLORS, ACCENTS, defaultCats, withLook, parse, parseMany, classify, summarize, toCSV, mergeSub, moveSub, deleteCat, fixRef, readBackup, mergeBackup, allowance, suggestQuick, takeTag, makeBackup, cleanPrefs,
-    shiftPeriod, periodOf, periodRange, periodDays, daily, trend, compare, filterTxs, groupByDay, dueDate, firstDue, dueRecurring, ymd, key, norm };
+    shiftPeriod, periodOf, periodRange, periodDays, daily, trend, compare, filterTxs, groupByDay, dueDate, firstDue, nextDue, stepOf, daysTo, dueRecurring, CURS, curText, toPrice, planTotals, planMonth, planAlerts, toICS, ymd, key, norm };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Logic = api;
 })(typeof self !== 'undefined' ? self : this);

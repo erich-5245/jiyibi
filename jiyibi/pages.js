@@ -76,6 +76,7 @@ function replyCard(m) {
   const c = catById(t.cat), s = subName(c, t.sub), more = [];
   if (t.date !== L.ymd(new Date(t.created))) more.push(dayLabel(t.date));
   if (evName(t)) more.push(evName(t));
+  if (t.est) more.push('估計金額，看到帳單再點這裡改');
   if (m.fresh) {
     const k = L.periodOf(t.date, S.startDay), f = inRange(k), who = k === nowPeriod() ? '本月' : periodLabel(k), mine = x => f(x) && x.cat === t.cat;
     if (t.sub) more.push(`${who}${s} ${money(sumOf(x => mine(x) && x.sub === t.sub))}`);
@@ -128,6 +129,7 @@ function chatPage() {
     const top = box.scrollTop, kids = [], basis = S.lastBackup || S.since;
     if (S.txs.length && basis && Date.now() - basis > 30 * 864e5) kids.push(h('div', { className: 'banner' }, h('span', {}, '超過 30 天沒備份了'), h('button', { className: 'txt bold', onclick: backup }, '立即備份')));
     if (navigator.standalone === false && !S.txs.length) kids.push(h('div', { className: 'banner' }, h('span', {}, '先按 Safari 的「分享 → 加入主畫面」，再從主畫面打開來記，帳才不會被 Safari 清掉。')));
+    kids.push(...alertCards());
     if (!feed.length) kids.push(h('div', { className: 'bot hello' }, h('strong', {}, '打一句話就能記帳'), h('p', {}, '寫上項目和金額就好，分類會自動判斷，也可以一次寫好幾筆。點一下試試：'),
       h('div', { className: 'chips wrap' }, ['午餐 120', '昨天 計程車 250', '早餐 60 飲料 50', '生活費 +10000'].map(x => h('button', { className: 'chip', onclick: () => { input.value = x; drawHint(); input.focus(); } }, x)))));
     let day = '';
@@ -240,6 +242,7 @@ function statsPage() {
       months.some(m => m.total) && [h('h3', { className: 'sec' }, '最近 6 個月'), h('div', { className: 'group pad' },
         bars(months, { on: k, label: `最近 6 個月${word}`, pick: p => { view.period = p; view.day = ''; page.refresh(); page.scroller.scrollTop = 0; }, tick: d => +d.key.slice(5) + '月' }),
         h('div', { className: 'under-bars' }, months.map(m => h('span', {}, m.total ? short(m.total) : '–'))))],
+      exp && planSection(),
       exp && eventSection(inRange(k)),
     ].flat(3).filter(Boolean);
   };

@@ -66,7 +66,7 @@ function editTx(t) {
     group(field('項目', item), field('日期', date), field('備註', memo), field('活動', ev)), pick.el,
     t && group(row({ label: '今天再記一筆一樣的', cls: 'center link', arrow: false, run: async () => {
       if (copied) return; copied = true;
-      const { rec: _, ev: _e, ...same } = t, x = { ...(S.evOn && t.type === 'expense' ? { ev: S.evOn } : {}), ...same, ...L.fixRef(same, S.cats), id: newId(), date: today(), created: Date.now(), raw: `${t.item} ${t.amount}` };
+      const { rec: _, ev: _e, est: _s, ...same } = t, x = { ...(S.evOn && t.type === 'expense' ? { ev: S.evOn } : {}), ...same, ...L.fixRef(same, S.cats), id: newId(), date: today(), created: Date.now(), raw: `${t.item} ${t.amount}` };
       s.close(); try { await commit({ put: [x] }); feed.push({ id: x.id, me: x.raw, fresh: true }); refresh(true); toast(`已記「${x.item}」${money(x.amount)}`, { label: '復原', run: () => removeTx(x) }); } catch (e) { failed(e); }
     } }), row({ label: '刪除這筆', cls: 'center danger', arrow: false, run: () => { s.close(); removeTx(t); } })),
   ], { focus: t ? null : amount, done: { label: '儲存', run: async () => {
@@ -75,15 +75,18 @@ function editTx(t) {
     if (!name) throw oops('請填項目');
     if (!/^\d{4}-\d\d-\d\d$/.test(date.value)) throw oops('請選日期');
     const changed = t ? v.cat !== t.cat || v.sub !== t.sub : touched;
-    const { note: _, ev: _e, ...old } = t || { id: newId(), created: Date.now(), raw: `${name} ${n}` };
+    const { note: _, ev: _e, est: _s, ...old } = t || { id: newId(), created: Date.now(), raw: `${name} ${n}` };
     const x = { ...old, item: name, amount: n, date: date.value, type: v.type, cat: v.cat, sub: v.sub };
     if (memo.value.trim()) x.note = memo.value.trim();
     if (S.events.some(e => e.id === ev.value)) x.ev = ev.value;
     const kv = changed && item.value.trim() ? { rules: { ...S.rules, [L.key(name)]: { cat: v.cat, sub: v.sub } } } : {};
+    // 外幣訂閱看到帳單改成實際金額後，下次就用這個金額估計
+    const plan = t && t.est && n !== t.amount && S.recurring.find(r => r.id === t.rec && r.cur);
+    if (plan) kv.recurring = S.recurring.map(r => r === plan ? { ...r, amount: n } : r);
     if (!S.since) kv.since = Date.now();
     await commit({ put: [x], kv });
     if (!t) feed.push({ id: x.id, me: x.raw, fresh: true });
-    refresh(!t); toast('已儲存');
+    refresh(!t); toast(plan ? `已儲存，下次先用 ${money(n)} 估計` : '已儲存');
   } } });
 }
 
@@ -102,6 +105,6 @@ const undoDelete = m => !m.undo ? null : commit({ put: [{ ...m.undo, ...L.fixRef
 function txRow(t, { showDate } = {}) {
   const c = catById(t.cat), s = subName(c, t.sub);
   return swipe(h('button', { className: 'row tx', onclick: () => editTx(t) }, catIcon(c),
-    h('span', { className: 'name' }, t.item, h('small', {}, [showDate && dayLabel(t.date), c.name + (s && s !== t.item ? '／' + s : ''), evName(t), t.note].filter(Boolean).join(' · '))),
+    h('span', { className: 'name' }, t.item, h('small', {}, [showDate && dayLabel(t.date), c.name + (s && s !== t.item ? '／' + s : ''), evName(t), t.note, t.est && '估計'].filter(Boolean).join(' · '))),
     h('span', { className: 'amt' + (t.type === 'income' ? ' plus' : '') }, (t.type === 'income' ? '+' : '') + money(t.amount))), () => removeTx(t));
 }

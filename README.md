@@ -10,3 +10,5 @@
 - `tests/`：`node --test tests/logic.test.js`
 
 改了 App 的檔案時，把 `jiyibi/sw.js` 的 `VERSION` 加一，手機才會更新。
+
+`calendar.html` 是「加到行事曆」在 Safari 開的小頁面，訂閱資料放在網址 `#` 後面，不會傳到網站。

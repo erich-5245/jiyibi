@@ -4,13 +4,14 @@ const saveKv = (kv, msg) => commit({ kv }).then(() => { if (kv.theme) applyTheme
 
 function settingsPage() {
   const page = makePage(() => {
-    const n = Object.keys(S.catBudgets).length, on = S.recurring.filter(r => r.on).length;
+    const n = Object.keys(S.catBudgets).length, on = S.recurring.filter(r => r.on && !r.plan).length, plans = S.recurring.filter(r => r.on && r.plan);
     const lead = (emoji, c) => h('span', { className: 'cat', 'data-c': c, 'aria-hidden': 'true' }, emoji);
     return { title: '設定', body: [
       PREVIEW && h('div', { className: 'banner' }, h('span', {}, '這是試用版，帳本和正式版分開。')),
       section('記帳', group(
         row({ lead: lead('🎯', 'red'), label: '預算', value: S.budget ? money(S.budget) : n ? `${n} 個分類` : '未設定', run: () => push(budgetPage) }),
         row({ lead: lead('🔁', 'blue'), label: '固定收支', value: on ? `${on} 筆` : '', run: () => push(recurringPage) }),
+        row({ lead: lead('🗓️', 'aqua'), label: '訂閱', value: plans.length ? `每月約 ${money(L.planTotals(plans).month)}` : '', run: () => push(plansPage) }),
         row({ lead: lead('⚡️', 'yellow'), label: '快捷按鈕', value: `${S.quick.length} 個`, run: () => push(quickPage) }),
         row({ lead: lead('🎫', 'violet'), label: '活動', value: S.events.length ? `${S.events.length} 個` : '', run: () => push(eventsPage) }),
         row({ lead: lead('📅', 'magenta'), label: '每月起算日', value: `${S.startDay} 號`, run: () => push(startDayPage) }))),
@@ -24,7 +25,7 @@ function settingsPage() {
       note('帳目只存在這支手機。刪除 App 或清除瀏覽器資料後，只能靠備份檔救回來。')),
       PREVIEW && section('試用', group(row({ label: '填入範例資料', cls: 'link', arrow: false, run: fillSample })), note('放入三個月的假帳，方便看統計的樣子。會取代試用版裡現有的帳。')),
       group(row({ label: '清除所有資料', cls: 'center danger', arrow: false, run: wipe })),
-      h('p', { className: 'note mid' }, `記一筆 2.1${PREVIEW ? ' 試用版' : ''}　共 ${S.txs.length} 筆帳`),
+      h('p', { className: 'note mid' }, `記一筆 2.2${PREVIEW ? ' 試用版' : ''}　共 ${S.txs.length} 筆帳`),
     ] };
   });
   page.name = '設定';
@@ -53,38 +54,79 @@ function budgetPage() {
 }
 
 // ---------- 固定收支 ----------
+const every = r => r.year ? `每年 ${+r.next.slice(5)} 月 ${r.day} 號` : `每月 ${r.day} 號`;
 function recurringPage() {
+  const list = S.recurring.filter(r => !r.plan), plans = S.recurring.length - list.length;
   return { title: '固定收支', actions: h('button', { className: 'round', 'aria-label': '新增固定收支', onclick: () => editRec() }, icon('plus', 22)), body: [
-    S.recurring.length ? group(S.recurring.map(r => swipe(h('button', { className: 'row tx', onclick: () => editRec(r) }, catIcon(catById(r.cat)),
-      h('span', { className: 'name' }, r.item, h('small', {}, r.on ? `每月 ${r.day} 號 · 下次 ${dayLabel(L.dueDate(r.next, r.day))}` : '已暫停')),
+    plans ? group(row({ label: '訂閱', sub: '另外放在訂閱月曆', value: `${plans} 筆`, run: () => push(plansPage) })) : '',
+    list.length ? group(list.map(r => swipe(h('button', { className: 'row tx', onclick: () => editRec(r) }, catIcon(catById(r.cat)),
+      h('span', { className: 'name' }, r.item, h('small', {}, r.on ? `${every(r)} · 下次 ${dayLabel(L.dueDate(r.next, r.day))}` : '已暫停')),
       h('span', { className: 'amt' + (r.type === 'income' ? ' plus' : '') }, (r.type === 'income' ? '+' : '') + money(r.amount))), () => removeRec(r))))
-      : h('div', { className: 'empty' }, h('p', {}, '房租、訂閱、生活費這類每個月固定的收支，設定一次就會自動記。'), h('button', { className: 'pill', onclick: () => editRec() }, '新增固定收支')),
+      : h('div', { className: 'empty' }, h('p', {}, '房租、保險、生活費這類固定的收支，設定一次就會自動記。'), h('button', { className: 'pill', onclick: () => editRec() }, '新增固定收支')),
     note('日期到了之後，下次打開 App 時會自動記上。超過一個月沒開也會補齊。')] };
 }
 const removeRec = r => commit({ kv: { recurring: S.recurring.filter(x => x.id !== r.id) } }).then(() => {
   refresh(); toast(`已刪除「${r.item}」，記過的帳還在`, { label: '復原', run: () => saveKv({ recurring: [...S.recurring, r] }) });
 }, failed);
-function editRec(r) {
-  const v = r ? { type: r.type, cat: r.cat, sub: r.sub } : { type: 'expense', cat: 'home', sub: null };
+const options = (list, value) => { const s = h('select', {}, list.map(([v, n]) => h('option', { value: v }, n))); s.value = value; return s; };
+// r 是要修改的那筆；asPlan 表示從訂閱月曆新增
+function editRec(r, asPlan = false) {
+  const home = S.cats.find(c => c.subs.some(s => s.id === 'subscription'));
+  const v = r ? { type: r.type, cat: r.cat, sub: r.sub } : { type: 'expense', cat: asPlan ? home ? home.id : 'other' : 'home', sub: asPlan && home ? 'subscription' : null };
   if (!S.cats.some(c => c.id === v.cat)) v.cat = 'other';
-  let touched = !!r, on = r ? r.on : true;
-  const amount = amountInput(r && r.amount), item = h('input', { value: r ? r.item : '', maxLength: 80, placeholder: '例如 房租', autocomplete: 'off' });
-  const day = h('select', {}, Array.from({ length: 31 }, (_, i) => h('option', { value: i + 1 }, `${i + 1} 號`)));
-  day.value = r ? r.day : new Date().getDate();
-  const pick = catPicker(v, () => { touched = true; }), seg = h('div');
-  const drawSeg = () => seg.replaceChildren(segmented([['expense', '支出'], ['income', '收入']], v.type, x => { if (x !== v.type) { v.type = x; v.cat = x === 'income' ? firstCat('income') : 'other'; v.sub = null; touched = true; drawSeg(); pick.draw(); } }, '支出或收入'));
-  drawSeg();
-  item.addEventListener('input', () => { if (!touched && item.value.trim()) { Object.assign(v, L.classify(L.norm(item.value), { cats: S.cats, rules: S.rules })); drawSeg(); pick.draw(); } });
-  const s = sheet(r ? '修改固定收支' : '新增固定收支', [amount.row, seg,
-    group(field('項目', item), field('每月幾號', day), toggle('啟用', on, x => { on = x; })), note('遇到沒有 31 號的月份，會記在月底。'), pick.el,
-    r && group(row({ label: '刪除', cls: 'center danger', arrow: false, run: () => { s.close(); removeRec(r); } }))], { focus: r ? null : amount, done: { label: '儲存', run: async () => {
-    const n = toNumber(amount.value), name = L.norm(item.value), d = +day.value;
-    if (!n) throw oops('金額要是大於 0 的整數');
+  let touched = !!r || asPlan, on = r ? r.on : true, plan = r ? r.plan : asPlan, year = !!(r && r.year), typed = !!r;
+  const amount = amountInput(r && r.amount), item = h('input', { value: r ? r.item : '', maxLength: 80, placeholder: asPlan ? '例如 YouTube Premium' : '例如 房租', autocomplete: 'off' });
+  const now = today(), day = options(Array.from({ length: 31 }, (_, i) => [i + 1, `${i + 1} 號`]), r ? r.day : +now.slice(8));
+  const mon = options(Array.from({ length: 12 }, (_, i) => [i + 1, `${i + 1} 月`]), +(r ? r.next : now).slice(5, 7));
+  const cur = options([['', '台幣'], ...L.CURS.map(c => [c[0], c[1]])], r && r.cur || ''), price = h('input', { inputMode: 'decimal', value: r && r.price || '', maxLength: 12, placeholder: '例如 20', autocomplete: 'off' });
+  const alert = options([['', '不用'], ['trial', '試用到期'], ['cancel', '想取消的日子']], r && r.alert || ''), alertOn = h('input', { type: 'date', value: r && r.alertOn || '' });
+  const pick = catPicker(v, () => { touched = true; }), seg = h('div'), cycle = h('div'), when = h('div'), planBox = h('div'), more = h('div'), curNote = h('p', { className: 'note mid', hidden: true });
+  const drawSeg = () => {
+    seg.replaceChildren(segmented([['expense', '支出'], ['income', '收入']], v.type, x => { if (x !== v.type) { v.type = x; v.cat = x === 'income' ? firstCat('income') : 'other'; v.sub = null; touched = true; draw(); pick.draw(); } }, '支出或收入'));
+  };
+  const draw = () => {
+    seg.hidden = plan; drawSeg();
+    cycle.replaceChildren(segmented([['', '每月'], ['1', '每年']], year ? '1' : '', x => { year = !!x; draw(); }, '多久一次'));
+    when.replaceChildren(group(field('項目', item), year && field('月份', mon), field(year ? '日期' : '每月幾號', day), toggle('啟用', on, x => { on = x; })));
+    planBox.replaceChildren(v.type === 'expense' ? group(toggle('放進訂閱月曆', plan, x => { plan = x; draw(); })) : '');
+    const isPlan = plan && v.type === 'expense';
+    more.replaceChildren(...(isPlan ? [group(field('扣款幣別', cur), cur.value ? field('原價', price) : false), group(field('提醒我', alert), alert.value ? field(alert.value === 'trial' ? '試用到哪天' : '哪天取消', alertOn) : false),
+      note(alert.value === 'trial' ? '試用期間不會記帳。到期前 3 天打開 App 時會提醒你，選「繼續訂」才開始記。' : alert.value ? '前 3 天打開 App 時會提醒你。' : '試用到期或想取消時，可以設一個日期提醒自己。')] : []));
+    curNote.hidden = !(isPlan && cur.value); curNote.textContent = '上面填台幣的估計金額。每次扣款先用它記帳，看到帳單再改成實際的。';
+    curNote.style.setProperty('margin', '-6px 16px 14px');
+  };
+  // 同一種外幣訂過別的，就照那筆的比例先估台幣
+  const guess = () => {
+    if (typed || !cur.value) return;
+    const p = L.toPrice(price.value), x = [...S.recurring].reverse().find(y => y.cur === cur.value && y !== r);
+    if (p && x) { amount.value = Math.max(1, Math.round(p * x.amount / x.price)); amount.dispatchEvent(new Event('input')); }
+  };
+  cur.addEventListener('change', () => { draw(); guess(); }); price.addEventListener('input', guess); alert.addEventListener('change', draw);
+  alertOn.addEventListener('change', () => { // 試用到期那天通常就是第一次扣款
+    if (alert.value === 'trial' && alertOn.value) { day.value = +alertOn.value.slice(8); mon.value = +alertOn.value.slice(5, 7); }
+  });
+  amount.addEventListener('beforeinput', () => { typed = true; });
+  draw();
+  item.addEventListener('input', () => {
+    if (touched || !item.value.trim()) return;
+    Object.assign(v, L.classify(L.norm(item.value), { cats: S.cats, rules: S.rules })); plan = v.type === 'expense' && v.sub === 'subscription'; draw(); pick.draw();
+  });
+  const names = !r && asPlan && h('div', { className: 'chips wrap names' }, ['YouTube Premium', 'Spotify Premium', 'Claude Pro', 'ChatGPT Plus', 'Netflix', 'iCloud+'].filter(n => !S.recurring.some(x => x.item === n)).map(n => h('button', { type: 'button', className: 'chip', onclick: () => { item.value = n; } }, n)));
+  const word = r ? r.plan : asPlan, s = sheet((r ? '修改' : '新增') + (word ? '訂閱' : '固定收支'), [amount.row, curNote, names, seg, cycle, when, note('遇到沒有 31 號的月份，會記在月底。'), more, pick.el, planBox,
+    r && group(r.on && r.type === 'expense' && row({ label: '加到行事曆', cls: 'center link', arrow: false, run: () => addToCalendar([r]) }), row({ label: '刪除', cls: 'center danger', arrow: false, run: () => { s.close(); removeRec(r); } }))], { focus: r ? null : amount, done: { label: '儲存', run: async () => {
+    const n = toNumber(amount.value), name = L.norm(item.value), d = +day.value, isPlan = plan && v.type === 'expense';
+    if (!n) throw oops(isPlan && cur.value ? '請在最上面填台幣的估計金額' : '金額要是大於 0 的整數');
     if (!name) throw oops('請填項目');
-    // 改日期或重新啟用時，從今天之後的下一次開始，不補記過去的
-    let next = r && r.day === d && r.on ? r.next : L.firstDue(d, today());
-    if (r && S.txs.some(t => t.id === `r-${r.id}-${next}`)) next = L.shiftPeriod(next, 1);
-    const x = { id: r ? r.id : newId(), item: name, amount: n, type: v.type, cat: v.cat, sub: v.sub, day: d, next, on };
+    const extra = {};
+    if (year) extra.year = true;
+    if (isPlan && cur.value) { extra.cur = cur.value; extra.price = L.toPrice(price.value); if (!extra.price) throw oops('請填外幣的原價，例如 20 或 9.99'); }
+    if (isPlan && alert.value) { if (!alertOn.value) throw oops('請選提醒的日期'); extra.alert = alert.value; extra.alertOn = alertOn.value; }
+    // 改日期或重新啟用時，從今天之後的下一次開始，不補記過去的；試用的從到期那天開始算
+    const trial = extra.alert === 'trial', sameTrial = r && (r.alert === 'trial') === trial && (!trial || r.alertOn === extra.alertOn);
+    const same = r && r.on && r.day === d && !!r.year === year && (!year || +r.next.slice(5) === +mon.value) && sameTrial;
+    let next = same ? r.next : L.nextDue({ day: d, year, mon: mon.value }, trial && extra.alertOn > today() ? extra.alertOn : today());
+    while (r && S.txs.some(t => t.id === `r-${r.id}-${next}`)) next = L.shiftPeriod(next, L.stepOf({ year }));
+    const x = { id: r ? r.id : newId(), item: name, amount: n, type: v.type, cat: v.cat, sub: v.sub, day: d, next, on, plan: isPlan, ...extra };
     await commit({ kv: { recurring: r ? S.recurring.map(y => y.id === r.id ? x : y) : [...S.recurring, x] } });
     const made = await runRecurring(); refresh(); toast(made ? '已儲存，今天的已經記上' : '已儲存');
   } } });
