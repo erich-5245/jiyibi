@@ -194,22 +194,15 @@ function resetStats() {
   if (stacks.stats) { stacks.stats[0].el.inert = false; stacks.stats[0].el.classList.remove('under'); stacks.stats[0].el.style.transform = ''; }
 }
 function statsPage() {
-  const page = makePage(() => {
-    if (!view.period) view.period = nowPeriod();
-    const k = view.period, r = L.summarize(S.txs, S.cats, k, S.startDay), exp = view.type === 'expense', word = exp ? '支出' : '收入';
+  // 支出或收入那一半的內容；左右滑時兩邊會同時出現在畫面上
+  const half = type => {
+    const k = view.period, r = L.summarize(S.txs, S.cats, k, S.startDay), exp = type === 'expense', word = exp ? '支出' : '收入';
     const cats = exp ? r.expenseCats : r.incomeCats, total = exp ? r.expense : r.income;
-    const go = n => { view.period = L.shiftPeriod(k, n); view.day = ''; page.refresh(); };
-    const last = [nowPeriod(), ...S.txs.map(t => L.periodOf(t.date, S.startDay))].reduce((a, b) => a > b ? a : b);
-    const cmp = L.compare(S.txs, k, S.startDay, view.type, today()), diff = cmp.now - cmp.prev;
-    const days = L.daily(S.txs, k, S.startDay, view.type).map(d => ({ key: d.date, name: dayLabel(d.date), total: d.total }));
+    const cmp = L.compare(S.txs, k, S.startDay, type, today()), diff = cmp.now - cmp.prev;
+    const days = L.daily(S.txs, k, S.startDay, type).map(d => ({ key: d.date, name: dayLabel(d.date), total: d.total }));
     const picked = days.find(d => d.key === view.day), past = days.filter(d => d.key <= today()).length;
-    const months = L.trend(S.txs, k, S.startDay, view.type).map(m => ({ key: m.period, name: periodLabel(m.period), total: m.total }));
-    return { title: '統計', body: [
-      h('div', { className: 'period' }, h('button', { className: 'round', 'aria-label': '上個月', onclick: () => go(-1) }, icon('left', 20)),
-        h('div', {}, h('strong', {}, periodLabel(k)), S.startDay > 1 && h('span', { className: 'dim' }, periodNote(k))),
-        h('button', { className: 'round', 'aria-label': '下個月', disabled: k >= last, onclick: () => go(1) }, icon('right', 20))),
-      segmented([['expense', '支出'], ['income', '收入']], view.type, x => { view.type = x; view.day = ''; page.refresh(); }, '看支出或收入'),
-      h('div', { className: 'tiles' }, [['支出', r.expense], ['收入', r.income], ['結餘', r.balance]].map(([a, b]) => h('div', {}, h('span', { className: 'dim' }, a), h('strong', {}, money(b))))),
+    const months = L.trend(S.txs, k, S.startDay, type).map(m => ({ key: m.period, name: periodLabel(m.period), total: m.total }));
+    return [
       cats.length ? h('div', { className: 'group pad' }, donut(cats, total, word),
         h('p', { className: 'compare' }, cmp.prev ? [`比${cmp.partial ? '上個月同期' : '前一個月'}`, h('strong', {}, diff === 0 ? '一樣' : `${diff > 0 ? '多' : '少'} ${money(Math.abs(diff))}`)] : '前一個月沒有資料可以比較'))
         : h('div', { className: 'empty' }, icon('chart', 40), h('p', {}, `這個月還沒有${word}`)),
@@ -221,12 +214,44 @@ function statsPage() {
       cats.length && [h('h3', { className: 'sec' }, '每天'), h('div', { className: 'group pad' },
         h('p', { className: 'chart-top' }, picked ? [picked.name, h('strong', {}, money(picked.total))] : ['每天平均', h('strong', {}, money(Math.round(total / Math.max(1, past))))]),
         bars(days, { on: view.day, label: `每天${word}`, pick: d => { view.day = view.day === d ? '' : d; page.refresh(); }, tick: (d, i) => i === 0 || (i + 1) % 5 === 0 && i < days.length - 2 || i === days.length - 1 ? +d.key.slice(8) : '' }),
-        picked && picked.total ? h('button', { className: 'txt', onclick: () => push(txPage(picked.name, t => t.date === picked.key && t.type === view.type)) }, '看這天的明細') : '')],
+        picked && picked.total ? h('button', { className: 'txt', onclick: () => push(txPage(picked.name, t => t.date === picked.key && t.type === type)) }, '看這天的明細') : '')],
       months.some(m => m.total) && [h('h3', { className: 'sec' }, '最近 6 個月'), h('div', { className: 'group pad' },
         bars(months, { on: k, label: `最近 6 個月${word}`, pick: p => { view.period = p; view.day = ''; page.refresh(); page.scroller.scrollTop = 0; }, tick: d => +d.key.slice(5) + '月' }),
         h('div', { className: 'under-bars' }, months.map(m => h('span', {}, m.total ? short(m.total) : '–'))))],
+    ].flat(3).filter(Boolean);
+  };
+  let panes, seg;
+  const page = makePage(() => {
+    if (!view.period) view.period = nowPeriod();
+    const k = view.period, r = L.summarize(S.txs, S.cats, k, S.startDay);
+    const go = n => { view.period = L.shiftPeriod(k, n); view.day = ''; page.refresh(); };
+    const last = [nowPeriod(), ...S.txs.map(t => L.periodOf(t.date, S.startDay))].reduce((a, b) => a > b ? a : b);
+    // 點按鈕和用滑的是同一個動畫
+    const pick = x => { finishSlide(); const s = page.slide(x === 'income' ? 1 : -1); if (!s) return; s.put(0); void panes.offsetWidth; runSlide(s, true); };
+    seg = segmented([['expense', '支出'], ['income', '收入']], view.type, pick, '看支出或收入');
+    panes = h('div', { className: 'panes' }, h('div', { className: 'pane' }, half(view.type)));
+    return { title: '統計', body: [
+      h('div', { className: 'period' }, h('button', { className: 'round', 'aria-label': '上個月', onclick: () => go(-1) }, icon('left', 20)),
+        h('div', {}, h('strong', {}, periodLabel(k)), S.startDay > 1 && h('span', { className: 'dim' }, periodNote(k))),
+        h('button', { className: 'round', 'aria-label': '下個月', disabled: k >= last, onclick: () => go(1) }, icon('right', 20))),
+      seg,
+      h('div', { className: 'tiles' }, [['支出', r.expense], ['收入', r.income], ['結餘', r.balance]].map(([a, b]) => h('div', {}, h('span', { className: 'dim' }, a), h('strong', {}, money(b))))),
+      panes,
     ] };
   });
+  // dir 1 往收入，-1 往支出；已經在那一邊就回傳 null，改由外層換分頁
+  page.slide = dir => {
+    const to = dir > 0 ? 'income' : 'expense';
+    if (view.type === to) return null;
+    const box = panes, s = seg, w = box.offsetWidth + 32, from = dir > 0 ? 0 : 1; // 32 是左右留白
+    box.append(h('div', { className: 'pane next', style: { left: dir * w + 'px' } }, half(to)));
+    const put = x => { box.style.transform = `translateX(${x}px)`; s.style.setProperty('--at', from - x / w); };
+    return { w, put, end(ok) {
+      box.classList.add('slide'); s.classList.add('slide'); put(ok ? -dir * w : 0);
+      if (ok) { view.type = to; view.day = ''; }
+      return () => page.refresh();
+    } };
+  };
   page.name = '統計';
   return page;
 }

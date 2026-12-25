@@ -140,25 +140,25 @@ function segmented(options, value, change, label) {
 const field = (label, input) => h('label', { className: 'row field' }, h('span', {}, label), input);
 const bar = (x, color, over) => h('div', { className: 'bar' + (over ? ' over' : ''), 'data-c': color || null, 'aria-hidden': 'true' }, h('i', { style: { width: Math.min(100, Math.max(0, x * 100)) + '%' } }));
 
-// 左滑露出刪除，滑到底直接刪
-let openSwipe = null;
+// 左滑露出刪除。滑更遠會換成切換分頁（見 pager），所以一定要點「刪除」才會刪
+let openSwipe = null, rowDrag = null;
 function swipe(front, onDelete) {
   const del = h('button', { className: 'swipe-del', tabIndex: -1, 'aria-hidden': 'true', onclick: () => onDelete() }, '刪除');
   const box = h('div', { className: 'swipe' }, del, front);
   let x0, y0, base = 0, dx = 0, drag = false, id = null;
   const set = (v, anim) => { front.style.transition = anim ? '' : 'none'; front.style.transform = v ? `translateX(${v}px)` : ''; del.style.width = Math.max(80, -v) + 'px'; box.classList.toggle('open', !!v); };
   const shut = () => { base = 0; set(0, true); if (openSwipe === shut) openSwipe = null; };
-  front.addEventListener('pointerdown', e => { if (e.button) return; if (openSwipe && openSwipe !== shut) openSwipe(); id = e.pointerId; x0 = e.clientX; y0 = e.clientY; dx = 0; drag = false; });
+  const cancel = () => { id = null; drag = false; shut(); };
+  front.addEventListener('pointerdown', e => { if (e.button) return; rowDrag = cancel; if (openSwipe && openSwipe !== shut) openSwipe(); id = e.pointerId; x0 = e.clientX; y0 = e.clientY; dx = 0; drag = false; });
   front.addEventListener('pointermove', e => {
     if (e.pointerId !== id) return;
     const x = e.clientX - x0, y = e.clientY - y0;
     if (!drag) { if (Math.abs(x) < 9 || Math.abs(x) < Math.abs(y) * 1.2) return; drag = true; front.setPointerCapture(id); }
-    dx = Math.min(0, base + x); set(dx, false);
+    dx = Math.min(0, base + x); if (dx < -80) dx = -80 + (dx + 80) * .3; set(dx, false);
   });
   const end = e => {
     if (e.pointerId !== id) return; id = null;
     if (!drag) return;
-    if (e.type === 'pointerup' && dx < -box.offsetWidth * .55) { set(-box.offsetWidth, true); setTimeout(onDelete, T / 2); return; }
     if (dx < -40) { base = -80; set(-80, true); openSwipe = shut; } else shut();
   };
   front.addEventListener('pointerup', end); front.addEventListener('pointercancel', end);
@@ -215,7 +215,7 @@ function makePage(build, back) {
   } };
   return page;
 }
-const stacks = {}; // 每個分頁各自記住走到哪一層
+const stacks = {}, tabEl = {}; // 每個分頁各自記住走到哪一層
 let tab = 'chat';
 const topPage = () => stacks[tab][stacks[tab].length - 1];
 function push(build) {
@@ -223,7 +223,7 @@ function push(build) {
   const p = makePage(build, title);
   p.refresh();
   p.el.classList.add('pushed');
-  $('#main').append(p.el); stacks[tab].push(p);
+  tabEl[tab].append(p.el); stacks[tab].push(p);
   under.el.inert = true;
   void p.el.offsetHeight; p.el.classList.add('in'); under.el.classList.add('under');
   edgeBack(p.el, under.el);
