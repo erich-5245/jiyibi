@@ -32,9 +32,11 @@ function catPicker(v, onPick) {
 const firstCat = type => S.cats.find(c => c.type === type).id;
 
 function amountInput(value) {
-  const fit = () => { i.style.width = Math.max(1, i.value.length) * .62 + .25 + 'em'; };
+  // 後面藏一份一樣的字來撐開寬度，字多寬欄位就多寬
+  const size = h('span', { 'aria-hidden': 'true' }), fit = () => { size.textContent = i.value || '0'; };
   const i = h('input', { className: 'amount', oninput: () => fit(), inputMode: 'numeric', value: value || '', placeholder: '0', maxLength: 11, 'aria-label': '金額', enterkeyhint: 'done', autocomplete: 'off' });
   fit();
+  i.row = h('div', { className: 'amount-row' }, h('span', { 'aria-hidden': 'true' }, '$'), h('label', { className: 'amount-fit' }, size, i));
   return i;
 }
 
@@ -60,14 +62,14 @@ function editTx(t) {
     drawSeg(); pick.draw();
   });
   const s = sheet(t ? '修改' : '新增一筆', [
-    h('div', { className: 'amount-row' }, h('span', { 'aria-hidden': 'true' }, '$'), amount), seg,
+    amount.row, seg,
     group(field('項目', item), field('日期', date), field('備註', memo)), pick.el,
     t && group(row({ label: '今天再記一筆一樣的', cls: 'center link', arrow: false, run: async () => {
       if (copied) return; copied = true;
       const { rec: _, ...same } = t, x = { ...same, ...L.fixRef(same, S.cats), id: newId(), date: today(), created: Date.now(), raw: `${t.item} ${t.amount}` };
       s.close(); try { await commit({ put: [x] }); feed.push({ id: x.id, me: x.raw, fresh: true }); refresh(true); toast(`已記「${x.item}」${money(x.amount)}`, { label: '復原', run: () => removeTx(x) }); } catch (e) { failed(e); }
     } }), row({ label: '刪除這筆', cls: 'center danger', arrow: false, run: () => { s.close(); removeTx(t); } })),
-  ], { done: { label: '儲存', run: async () => {
+  ], { focus: t ? null : amount, done: { label: '儲存', run: async () => {
     const n = toNumber(amount.value), name = L.norm(item.value) || (t ? '' : subName(catById(v.cat), v.sub).replace('未細分', '') || catById(v.cat).name);
     if (!n) throw oops('金額要是大於 0 的整數');
     if (!name) throw oops('請填項目');
@@ -82,7 +84,6 @@ function editTx(t) {
     if (!t) feed.push({ id: x.id, me: x.raw, fresh: true });
     refresh(!t); toast('已儲存');
   } } });
-  if (!t) amount.focus();
 }
 
 function removeTx(t) {

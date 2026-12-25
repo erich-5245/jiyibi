@@ -74,9 +74,9 @@ function editRec(r) {
   const drawSeg = () => seg.replaceChildren(segmented([['expense', '支出'], ['income', '收入']], v.type, x => { if (x !== v.type) { v.type = x; v.cat = x === 'income' ? firstCat('income') : 'other'; v.sub = null; touched = true; drawSeg(); pick.draw(); } }, '支出或收入'));
   drawSeg();
   item.addEventListener('input', () => { if (!touched && item.value.trim()) { Object.assign(v, L.classify(L.norm(item.value), { cats: S.cats, rules: S.rules })); drawSeg(); pick.draw(); } });
-  const s = sheet(r ? '修改固定收支' : '新增固定收支', [h('div', { className: 'amount-row' }, h('span', { 'aria-hidden': 'true' }, '$'), amount), seg,
+  const s = sheet(r ? '修改固定收支' : '新增固定收支', [amount.row, seg,
     group(field('項目', item), field('每月幾號', day), toggle('啟用', on, x => { on = x; })), note('遇到沒有 31 號的月份，會記在月底。'), pick.el,
-    r && group(row({ label: '刪除', cls: 'center danger', arrow: false, run: () => { s.close(); removeRec(r); } }))], { done: { label: '儲存', run: async () => {
+    r && group(row({ label: '刪除', cls: 'center danger', arrow: false, run: () => { s.close(); removeRec(r); } }))], { focus: r ? null : amount, done: { label: '儲存', run: async () => {
     const n = toNumber(amount.value), name = L.norm(item.value), d = +day.value;
     if (!n) throw oops('金額要是大於 0 的整數');
     if (!name) throw oops('請填項目');
@@ -87,7 +87,6 @@ function editRec(r) {
     await commit({ kv: { recurring: r ? S.recurring.map(y => y.id === r.id ? x : y) : [...S.recurring, x] } });
     const made = await runRecurring(); refresh(); toast(made ? '已儲存，今天的已經記上' : '已儲存');
   } } });
-  if (!r) amount.focus();
 }
 async function runRecurring() {
   const r = L.dueRecurring(S.recurring, today());
@@ -166,12 +165,11 @@ function rulesPage() {
 function newCat(type) {
   const used = S.cats.filter(c => c.type === type).map(c => c.color), v = { icon: '🏷️', color: L.COLORS.find(c => !used.includes(c)) || 'gray' };
   const name = h('input', { maxLength: 12, placeholder: '例如 寵物', autocomplete: 'off' });
-  sheet(type === 'income' ? '新增收入分類' : '新增支出分類', [group(field('名稱', name)), lookEditor(v)], { done: { label: '新增', run: async () => {
+  sheet(type === 'income' ? '新增收入分類' : '新增支出分類', [group(field('名稱', name)), lookEditor(v)], { focus: name, done: { label: '新增', run: async () => {
     const c = { id: newId(), name: catName(name.value), type, kw: [], subs: [], ...v }, cats = [...S.cats];
     cats.splice(cats.findIndex(x => x.id === (type === 'income' ? 'income_other' : 'other')), 0, c); // 放在「其他」前面
     await commit({ kv: { cats } }); refresh(); toast(`已新增「${c.name}」`);
   } } });
-  name.focus();
 }
 const updateCat = async (id, f) => { const cats = structuredClone(S.cats); f(cats.find(c => c.id === id)); await commit({ kv: { cats } }); refresh(); };
 const catPage = id => page => {

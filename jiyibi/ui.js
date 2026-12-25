@@ -47,7 +47,9 @@ function toast(msg, action) {
 const failed = e => { console.error(e); toast(e && e.userMessage || '沒有存成功，請再試一次'); };
 
 // ---------- 滑出視窗 ----------
-function openDialog(d, dismissable = true) {
+// 打開時系統會去選中某個按鈕，並把畫面捲到它的位置。視窗如果還在畫面外，就會整個衝過頭再跳回來，
+// 所以先放在定位上打開、選好焦點，再移到起點開始動畫（中間不會畫出來）
+function openDialog(d, dismissable = true, focus) {
   let closing = false;
   const close = () => {
     if (closing) return; closing = true;
@@ -57,12 +59,15 @@ function openDialog(d, dismissable = true) {
   };
   d.addEventListener('cancel', e => { e.preventDefault(); close(); });
   d.addEventListener('click', e => { if (dismissable && e.target === d) close(); });
+  d.tabIndex = -1; d.classList.add('in', 'still'); d.classList.toggle('typed', !!focus);
   document.body.append(d); d.showModal();
-  void d.offsetHeight; d.classList.add('in');
+  (focus || d).focus({ preventScroll: true });
+  d.classList.remove('in'); void d.offsetHeight;
+  d.classList.remove('still'); void d.offsetHeight; d.classList.add('in');
   return close;
 }
 // 由下往上滑出。done.run 丟出 oops() 時會顯示原因並留在原畫面
-function sheet(title, body, { done, tall } = {}) {
+function sheet(title, body, { done, tall, focus } = {}) {
   const err = h('p', { className: 'err', role: 'alert', hidden: true });
   const panel = h('form', { className: 'panel', noValidate: true });
   const d = h('dialog', { className: 'sheet' + (tall ? ' tall' : ''), 'aria-label': title }, panel);
@@ -79,7 +84,7 @@ function sheet(title, body, { done, tall } = {}) {
     catch (x) { err.textContent = x.userMessage || '沒有存成功，請再試一次'; err.hidden = false; err.scrollIntoView({ block: 'nearest' }); if (!x.userMessage) console.error(x); }
     busy = false;
   });
-  const close = openDialog(d);
+  const close = openDialog(d, true, focus);
   // 往下拖標題列可以關閉
   let y0 = null, dy = 0;
   head.addEventListener('pointerdown', e => { if (!e.target.closest('button')) { y0 = e.clientY; dy = 0; head.setPointerCapture(e.pointerId); panel.style.transition = 'none'; } });
@@ -103,8 +108,9 @@ function alertBox(title, text, buttons, input) {
     h('div', { className: 'msg' }, h('h2', {}, title), text && h('p', {}, text), input, err),
     h('div', { className: 'alert-btns' }, h('button', { type: 'button', onclick: () => close() }, '取消'),
       buttons.map(b => h('button', { type: b === main ? 'submit' : 'button', className: 'bold ' + (b.danger ? 'danger' : ''), onclick: b === main ? null : () => act(b) }, b.label)))));
-  const close = openDialog(d, false);
-  if (input) { d.classList.add('ask'); input.focus(); if (input.select) input.select(); }
+  if (input) d.classList.add('ask');
+  const close = openDialog(d, false, input);
+  if (input && input.select) input.select();
   return close;
 }
 function askText(title, value, label, run, props = {}) {
