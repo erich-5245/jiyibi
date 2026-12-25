@@ -123,7 +123,7 @@ function chatPage() {
     quick.replaceChildren(...S.quick.map(q => h('button', { className: 'chip', onmousedown: e => e.preventDefault(), onclick: async () => {
       if (isDirect(q)) { if (document.body.classList.contains('typing')) input.focus(); pending = null; const made = await go(q); if (made && made.length) toast(`已記 ${q}`, { label: '復原', run: () => commit({ del: made.map(t => t.id) }).then(() => { feed = feed.filter(m => !made.some(t => t.id === m.id)); refresh(); }, failed) }); }
       else { input.value = q.trim() + ' '; drawHint(); input.focus(); }
-    } }, q)));
+    } }, q)), h('button', { className: 'chip add', 'aria-label': '編輯快捷按鈕', onclick: () => { input.blur(); push(quickPage); } }, icon('edit', 18)));
   };
   return page;
 }
@@ -163,13 +163,13 @@ const view = { period: '', type: 'expense', day: '' };
 const pct = (a, b) => { const p = b ? a / b * 100 : 0; return p > 0 && p < 1 ? '<1%' : Math.round(p) + '%'; };
 const short = n => n >= 10000 ? (n / 10000).toFixed(n >= 100000 ? 0 : 1).replace(/\.0$/, '') + '萬' : n.toLocaleString('en-US');
 
-// 圓環圖。固定用分類的順序和顏色，金額多寡改變時顏色不會跳來跳去
-function donut(cats, total, label) {
-  const R = 74, C = 2 * Math.PI * R, gap = cats.length > 1 ? 3 : 0;
+// 圓環圖。parts 是 { name, color, total, run }，固定照分類的順序和顏色排，金額多寡改變時顏色不會跳來跳去
+function donut(parts, total, label) {
+  const R = 74, C = 2 * Math.PI * R, gap = parts.length > 1 ? 3 : 0;
   let at = 0;
-  const arcs = S.cats.filter(c => cats.some(x => x.id === c.id)).map(c => {
-    const x = cats.find(y => y.id === c.id), len = x.total / total * C;
-    const a = svg('circle', { cx: 100, cy: 100, r: R, class: 'arc', 'data-c': c.color, 'stroke-dasharray': `${Math.max(1.5, len - gap)} ${C}`, 'stroke-dashoffset': -at, onclick: () => push(catDetail(c.id)) }, svg('title', {}, `${c.name} ${money(x.total)}（${pct(x.total, total)}）`));
+  const arcs = parts.map(x => {
+    const len = x.total / total * C;
+    const a = svg('circle', { cx: 100, cy: 100, r: R, class: 'arc', 'data-c': x.color, 'stroke-dasharray': `${Math.max(1.5, len - gap)} ${C}`, 'stroke-dashoffset': -at, onclick: x.run }, svg('title', {}, `${x.name} ${money(x.total)}（${pct(x.total, total)}）`));
     at += len;
     return a;
   });
@@ -203,7 +203,7 @@ function statsPage() {
     const picked = days.find(d => d.key === view.day), past = days.filter(d => d.key <= today()).length;
     const months = L.trend(S.txs, k, S.startDay, type).map(m => ({ key: m.period, name: periodLabel(m.period), total: m.total }));
     return [
-      cats.length ? h('div', { className: 'group pad' }, donut(cats, total, word),
+      cats.length ? h('div', { className: 'group pad' }, donut(S.cats.filter(c => cats.some(x => x.id === c.id)).map(c => ({ name: c.name, color: c.color, total: cats.find(x => x.id === c.id).total, run: () => push(catDetail(c.id)) })), total, word),
         h('p', { className: 'compare' }, cmp.prev ? [`比${cmp.partial ? '上個月同期' : '前一個月'}`, h('strong', {}, diff === 0 ? '一樣' : `${diff > 0 ? '多' : '少'} ${money(Math.abs(diff))}`)] : '前一個月沒有資料可以比較'))
         : h('div', { className: 'empty' }, icon('chart', 40), h('p', {}, `這個月還沒有${word}`)),
       cats.length && [h('h3', { className: 'sec' }, '分類'), group(cats.map(c => {
@@ -262,11 +262,16 @@ const catDetail = id => page => {
 
   if (!all) return { title: c.name, body: h('div', { className: 'empty' }, h('p', {}, '這個月沒有這類的帳')) };
   const B = S.catBudgets[id], inP = inRange(view.period);
+  // 小分類照建立的順序配色；超過 8 個和「未細分」用灰色，不重複使用顏色
+  const color = s => { const i = c.subs.findIndex(x => x.id === s.id); return i >= 0 && i < 8 ? L.COLORS[i] : 'gray'; };
+  const open = s => () => push(txPage(s.name, t => inP(t) && t.cat === id && t.sub === s.id));
+  const parts = [...c.subs, { id: null }].map(x => all.subs.find(s => s.id === x.id)).filter(Boolean).map(s => ({ name: s.name, color: color(s), total: s.total, run: open(s) }));
   return { title: c.name, body: [
-    h('div', { className: 'group pad hero' }, catIcon(c, 'big'), h('div', {}, h('span', { className: 'dim' }, `${periodLabel(view.period)}，共 ${all.items.length} 筆`), h('strong', { className: 'big' }, money(all.total)))),
+    parts.length > 1 ? h('div', { className: 'group pad' }, donut(parts, all.total, `${periodLabel(view.period)}，共 ${all.items.length} 筆`))
+      : h('div', { className: 'group pad hero' }, catIcon(c, 'big'), h('div', {}, h('span', { className: 'dim' }, `${periodLabel(view.period)}，共 ${all.items.length} 筆`), h('strong', { className: 'big' }, money(all.total)))),
     B ? h('div', { className: 'group pad' }, h('p', { className: 'chart-top' }, `預算 ${money(B)}`, h('strong', { className: all.total > B ? 'danger' : '' }, all.total > B ? `超過 ${money(all.total - B)}` : `剩 ${money(B - all.total)}`)), bar(all.total / B, c.color, all.total > B)) : '',
-    all.flat ? listBody(all.items, 1e9) : [h('h3', { className: 'sec' }, '小分類'), group(all.subs.map(s => h('button', { className: 'row catline', onclick: () => push(txPage(s.name, t => inP(t) && t.cat === id && t.sub === s.id)) },
-      h('span', { className: 'name' }, h('span', { className: 'line' }, h('span', {}, s.name), h('span', { className: 'amt' }, money(s.total))), bar(s.total / all.total, c.color), h('small', {}, `${pct(s.total, all.total)}　${s.items.length} 筆`)), h('span', { className: 'arrow' }, icon('right', 16)))))],
+    all.flat ? listBody(all.items, 1e9) : [h('h3', { className: 'sec' }, '小分類'), group(all.subs.map(s => h('button', { className: 'row catline', onclick: open(s) },
+      h('span', { className: 'name' }, h('span', { className: 'line' }, h('span', {}, s.name), h('span', { className: 'amt' }, money(s.total))), bar(s.total / all.total, color(s)), h('small', {}, `${pct(s.total, all.total)}　${s.items.length} 筆`)), h('span', { className: 'arrow' }, icon('right', 16)))))],
   ] };
 };
 const txPage = (title, f) => page => {

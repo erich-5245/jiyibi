@@ -1,5 +1,5 @@
 // 改了任何檔案就把版本號加一，手機才會抓到新版
-const VERSION = 'v8';
+const VERSION = 'v9';
 // 試用版在 /preview/，快取名稱分開，兩邊不會互相刪除
 const PREVIEW = new URL(self.registration.scope).pathname.endsWith('/preview/');
 const PREFIX = PREVIEW ? 'preview-jiyibi-' : 'jiyibi-', CACHE = PREFIX + VERSION;

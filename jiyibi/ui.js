@@ -27,6 +27,7 @@ const PATHS = {
   chart: 'M5 20v-7M12 20V4M19 20v-11',
   gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.7a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6zM9 14.7a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6z',
   right: 'M9 5l7 7-7 7', left: 'M15 5l-7 7 7 7', plus: 'M12 5v14M5 12h14', up: 'M12 19V5.5M6 11l6-6 6 6',
+  edit: 'M4 20l1-4.5L16 4.5l3.5 3.5L8.5 19zM13.5 7l3.5 3.5',
   search: 'M10.5 4.5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15 15l5 5', check: 'M5 12.5l4.5 4.5L19 7.5', grip: 'M5 8.5h14M5 12h14M5 15.5h14',
 };
 const icon = (n, size = 24) => svg('svg', { viewBox: '0 0 24 24', width: size, height: size, class: 'ico', 'aria-hidden': 'true' }, svg('path', { d: PATHS[n] }));

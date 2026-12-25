@@ -2,7 +2,7 @@
 // 啟動、分頁切換、鍵盤
 const TABS = [['chat', '記帳', 'chat', chatPage], ['list', '明細', 'list', listPage], ['stats', '統計', 'chart', statsPage], ['settings', '設定', 'gear', settingsPage]];
 
-function refresh(end) { stacks.chat[0].refresh(end); if (tab !== 'chat') topPage().refresh(); }
+function refresh(end) { stacks.chat[0].refresh(end); if (topPage() !== stacks.chat[0]) topPage().refresh(); }
 function show(id) {
   if (tab === id) { // 再點一次同一個分頁：回到最上層或捲到頂
     if (stacks[tab].length > 1) pop(); else if (tab !== 'chat') topPage().scroller.scrollTo({ top: 0, behavior: slow ? 'smooth' : 'auto' });
