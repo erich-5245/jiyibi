@@ -12,3 +12,4 @@
 改了 App 的檔案時，把 `jiyibi/sw.js` 的 `VERSION` 加一，手機才會更新。
 
 `calendar.html` 是「加到行事曆」在 Safari 開的小頁面，訂閱資料放在網址 `#` 後面，不會傳到網站。
+`cal-sw.js` 負責在手機裡把行事曆檔用正常網址（`ics/…`）交給 Safari，因為 iPhone 的 Safari 不讓網頁直接打開 `data:` 網址。

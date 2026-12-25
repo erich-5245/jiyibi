@@ -15,7 +15,26 @@
     name.append(el('small', '', `${r.year ? '每年' : '每月'}，下次 ${+d.slice(5, 7)}/${+d.slice(8)}`));
     row.append(name, el('span', 'amt', Logic.curText(r) || '$' + r.amount.toLocaleString('en-US'))); group.append(row);
   }
-  const go = el('button', 'pill wide', '加入行事曆');
-  go.addEventListener('click', () => { location.href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(Logic.toICS(recs)); });
-  box.append(group, go, el('p', 'note cal-tip', '按下後選「加入全部」。扣款前一天早上 9 點會提醒你。加完就可以關掉這一頁。'));
+  const ics = Logic.toICS(recs), type = 'text/calendar; charset=utf-8';
+  // iPhone 的 Safari 不讓網頁直接打開 data: 網址，所以由 cal-sw.js 用正常網址送出檔案。檔案只存在手機裡
+  const ready = (async () => {
+    const reg = await navigator.serviceWorker.register('cal-sw.js', { scope: 'ics/' }), w = reg.active || reg.waiting || reg.installing;
+    if (w.state !== 'activated') await new Promise((ok, no) => w.addEventListener('statechange', () => w.state === 'activated' ? ok() : w.state === 'redundant' && no(Error('redundant'))));
+    const url = new URL(`ics/${Date.now()}.ics`, location.href.split('#')[0]).href, c = await caches.open('cal-file');
+    for (const k of await c.keys()) if (k.url.startsWith(reg.scope)) await c.delete(k);
+    await c.put(url, new Response(ics, { headers: { 'Content-Type': type } }));
+    return url;
+  })().catch(() => '');
+  const download = () => {
+    const a = el('a', '', ''); a.href = URL.createObjectURL(new Blob([ics], { type })); a.download = 'jiyibi.ics';
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  };
+  const go = el('button', 'pill wide', '加入行事曆'), alt = el('button', 'pill wide cal-alt', '沒反應？改用下載');
+  go.addEventListener('click', async () => {
+    const url = await Promise.race([ready, new Promise(ok => setTimeout(ok, 4000, ''))]);
+    if (url) location.href = url; else download();
+  });
+  alt.addEventListener('click', download);
+  box.append(group, go, el('p', 'note cal-tip', '按下後選「加入全部」。扣款前一天早上 9 點會提醒你。加完就可以關掉這一頁。'),
+    alt, el('p', 'note cal-tip', '下載後，點網址列左邊的圖示，選「下載項目」，再點 jiyibi.ics 打開。'));
 })();
